@@ -1183,6 +1183,109 @@ export default function SetupScreen({
                   </InlineDisclosure>
 
                   <InlineDisclosure
+                    title="Role trust policy, ExternalId & MFA role profiles"
+                    subtitle="TrustedPrincipalArn account-root delegation warning, ExternalId guidance, and MFA-protected AWS CLI profiles"
+                    isOpen={Boolean(openPanels["role-trust-mfa"])}
+                    onToggle={() => togglePanel("role-trust-mfa")}
+                  >
+                    <div className="space-y-3">
+                      <div className="rounded-xl bg-amber-950/30 border border-amber-400/50 p-3.5 space-y-1.5">
+                        <p className="font-semibold text-amber-200">
+                          TrustedPrincipalArn: prefer an exact IAM role or IAM user ARN
+                        </p>
+                        <p className="text-slate-200">
+                          When deploying{" "}
+                          <code className="text-slate-100">infra/aws-clarity-readonly-role.yaml</code>
+                          , enter an exact IAM role ARN (for example,{" "}
+                          <code className="text-slate-100">
+                            arn:aws:iam::123456789012:role/YourSSOPermissionSetRole
+                          </code>
+                          ) or exact IAM user ARN. Account-root ARNs (
+                          <code className="text-slate-100">arn:aws:iam::123456789012:root</code>)
+                          remain supported for backward compatibility, but in AWS IAM an
+                          account-root ARN <strong>delegates trust to the entire AWS account</strong>{" "}
+                          — not only the root user — allowing any IAM principal in that account with{" "}
+                          <code className="text-slate-100">sts:AssumeRole</code> permission to
+                          assume the role. AWS IAM allows root delegation by design.
+                        </p>
+                      </div>
+
+                      <div className="space-y-1">
+                        <p className="font-semibold text-white">
+                          ExternalId is optional (not a password or secret)
+                        </p>
+                        <p>
+                          AWS defines <code className="text-slate-100">sts:ExternalId</code> as a
+                          confused-deputy mitigation mechanism for cross-account third-party
+                          delegation where a shared principal assumes roles across multiple
+                          accounts. Because AWS Clarity runs locally on your workstation rather than
+                          from a shared central AWS account,{" "}
+                          <code className="text-slate-100">ExternalId</code> is{" "}
+                          <strong>optional</strong> in the CloudFormation template and generally
+                          unnecessary for same-account assumption with an exact trusted principal.
+                          If your target role&apos;s trust policy requires{" "}
+                          <code className="text-slate-100">sts:ExternalId</code>, pass{" "}
+                          <code className="text-slate-100">--external-id</code> explicitly — the
+                          local CLI never silently substitutes a shared default.
+                        </p>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <p className="font-semibold text-white">
+                          Assuming customer roles with or without MFA
+                        </p>
+                        <p>
+                          Customer MFA is not required unless configured in your own role&apos;s
+                          trust policy:
+                        </p>
+                        <ul className="list-disc pl-5 space-y-1 text-slate-300">
+                          <li>
+                            <strong className="text-slate-100">
+                              Role without an MFA trust requirement (custom role-assumption flow):
+                            </strong>{" "}
+                            use your normal AWS profile with{" "}
+                            <code className="text-slate-100">--role-arn</code> (the CLI{" "}
+                            <code className="text-slate-100">--external-id</code> option applies
+                            only when used with{" "}
+                            <code className="text-slate-100">--role-arn</code> and is required only
+                            if enforced by the target role&apos;s trust policy).
+                          </li>
+                          <li>
+                            <strong className="text-slate-100">
+                              Role requiring MFA (
+                              <code className="text-slate-100">aws:MultiFactorAuthPresent</code> —
+                              shared-config MFA profile):
+                            </strong>{" "}
+                            configure an AWS CLI shared-config role profile in{" "}
+                            <code className="text-slate-100">~/.aws/config</code> with{" "}
+                            <code className="text-slate-100">source_profile</code>,{" "}
+                            <code className="text-slate-100">role_arn</code>,{" "}
+                            <code className="text-slate-100">mfa_serial</code>,{" "}
+                            <code className="text-slate-100">duration_seconds</code>, and optional{" "}
+                            <code className="text-slate-100">
+                              external_id = your-customer-specific-external-id
+                            </code>{" "}
+                            (include <code className="text-slate-100">external_id</code> in{" "}
+                            <code className="text-slate-100">~/.aws/config</code> when the target
+                            role&apos;s trust policy requires{" "}
+                            <code className="text-slate-100">sts:ExternalId</code> alongside MFA; it
+                            is optional and not a password or secret), then run{" "}
+                            <code className="text-slate-100">
+                              aws-clarity scan --profile &lt;mfa-role-profile&gt;
+                            </code>
+                            . Do <strong>not</strong> combine this profile with{" "}
+                            <code className="text-slate-100">--role-arn</code> (which would initiate
+                            a second role assumption) or pass CLI{" "}
+                            <code className="text-slate-100">--external-id</code> without{" "}
+                            <code className="text-slate-100">--role-arn</code>. MFA code prompts are
+                            handled by the AWS SDK using masked input.
+                          </li>
+                        </ul>
+                      </div>
+                    </div>
+                  </InlineDisclosure>
+
+                  <InlineDisclosure
                     title="Inspect IAM policy JSON, regions & non-interactive flags"
                     subtitle="View exact 28/34 read-only IAM actions, --regions scoping, and what is never collected"
                     isOpen={Boolean(openPanels["iam-details"])}

@@ -61,7 +61,7 @@ Confirmed via unauthenticated HTTP request (`GET https://api.github.com/repos/Da
    - In GitHub repository **Settings → Code security**, confirm **Secret scanning** and **Push protection** are enabled on `DavidDanso/aws-clarity`.
 2. **Owner-led review of local AWS IAM key hygiene (no compromise assumed):**
    - The user-supplied AKIA-like candidate key identifier was **not** found anywhere in tracked files, Git history (all 114 commits), or `v1.0.0`/`v1.1.0` release assets. Treat that string strictly as a candidate key identifier, not proof of compromise.
-   - Independently, as general AWS account hygiene (and given earlier local diagnostics noting a 252-day-old `danso` IAM user access key), the owner should review whether any long-lived IAM user access keys can be rotated or replaced with short-lived IAM Identity Center (AWS SSO) sessions and GitHub Actions OIDC roles. Do not share or paste key values into logs or prompts.
+   - Independently, as general AWS account hygiene, the owner should review whether any long-lived maintainer IAM user access keys can be rotated or replaced with short-lived MFA-protected role sessions and GitHub Actions OIDC roles. Do not share or paste key values into logs or prompts.
 3. **Verify GitHub Private Vulnerability Reporting:**
    - `SECURITY.md` and the frontend Trust & Privacy modal link to `https://github.com/DavidDanso/aws-clarity/security/advisories/new`.
    - Confirm in **Settings → Code security → Private vulnerability reporting** that private advisories are enabled so external security researchers do not encounter a disabled endpoint.

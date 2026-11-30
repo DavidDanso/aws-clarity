@@ -176,7 +176,7 @@ export const OPTIONAL_S3_IAM_ACTIONS = [
   "s3:GetBucketPublicAccessBlock",
 ];
 
-// Single source of truth: exact 34 least-privilege read-only IAM actions (matches infra/iam.tf & local_engine.py 1:1).
+// Single source of truth: exact 34 least-privilege read-only IAM actions (matches infra/aws-clarity-readonly-role.yaml & local_engine.py 1:1).
 export const IAM_POLICY_ACTIONS = [
   "sts:GetCallerIdentity",
   "ec2:DescribeRegions",

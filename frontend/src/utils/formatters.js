@@ -1,8 +1,15 @@
-const ROLE_ARN_REGEX = /^arn:aws:iam::\d{12}:role\/([\w+=,.@-]+\/)*[\w+=,.@-]+$/;
+const ROLE_ARN_REGEX =
+  /^arn:(?:aws|aws-us-gov|aws-cn):iam::\d{12}:role\/([\w+=,.@-]+\/)*[\w+=,.@-]+$/;
+const ACCOUNT_ROOT_PRINCIPAL_ARN_REGEX =
+  /^arn:(?:aws|aws-us-gov|aws-cn):iam::\d{12}:root$/;
 const EXTERNAL_ID_REGEX = /^[A-Za-z0-9+=,.@:/_-]{2,128}$/;
 
 export function validateRoleArn(arn) {
   return typeof arn === "string" && ROLE_ARN_REGEX.test(arn.trim());
+}
+
+export function isAccountRootPrincipalArn(arn) {
+  return typeof arn === "string" && ACCOUNT_ROOT_PRINCIPAL_ARN_REGEX.test(arn.trim());
 }
 
 export function validateExternalId(externalId) {

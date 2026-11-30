@@ -126,11 +126,52 @@ For non-interactive automation after reviewing scope and S3 request pricing:
 aws-clarity scan --profile my-readonly-profile --yes --include-s3-checks --confirm-s3-request-costs --output aws-clarity-report.json
 ```
 
-Using a customer-owned read-only IAM role from your local profile (no AWS Clarity AWS account involved):
+### Using a Customer-Owned Read-Only IAM Role (`infra/aws-clarity-readonly-role.yaml`)
+
+#### A. Role without an MFA trust requirement (`--role-arn`)
+
+Use your normal AWS profile with `--role-arn` (no AWS Clarity central AWS account is involved; `--role-arn` validates standard `aws`, GovCloud `aws-us-gov`, and China `aws-cn` partitions—for specialized isolated partitions such as `aws-iso` or `aws-eusc`, authenticate directly with `--profile`):
 
 ```bash
-aws-clarity scan --profile my-profile --role-arn arn:aws:iam::123456789012:role/AWSClarityReadOnlyRole --output aws-clarity-report.json
+aws-clarity scan --profile my-profile --role-arn arn:aws:iam::123456789012:role/AWSClarityLocalReadOnlyRole --output aws-clarity-report.json
 ```
+
+If your role trust policy explicitly requires `sts:ExternalId`, supply the matching `--external-id` flag:
+
+```bash
+aws-clarity scan --profile my-profile --role-arn arn:aws:iam::123456789012:role/AWSClarityLocalReadOnlyRole --external-id your-role-external-id --output aws-clarity-report.json
+```
+
+#### B. Role requiring MFA (`aws:MultiFactorAuthPresent = true`)
+
+Customer MFA is **not** required unless you configure it in your own role's trust policy. If your role trust policy requires MFA, do **not** use `--role-arn` (the custom `--role-arn` call does not supply `SerialNumber`/`TokenCode`). Instead, configure an AWS CLI shared-config role profile in `~/.aws/config`:
+
+```ini
+[profile my-mfa-readonly-role]
+role_arn = arn:aws:iam::123456789012:role/CustomerReadOnlyRole
+source_profile = my-aws-profile
+mfa_serial = arn:aws:iam::123456789012:mfa/my-device
+duration_seconds = 3600
+external_id = your-customer-specific-external-id
+```
+
+- **`external_id` is optional** (omit or remove that line if your role's trust policy does not require `sts:ExternalId`). When required by the target role's trust policy, `external_id` works alongside `mfa_serial` in `~/.aws/config`, must match the trust policy's `sts:ExternalId` condition value, and is **not** a password or secret.
+
+Then run AWS Clarity using **only** `--profile`:
+
+```bash
+aws-clarity scan --profile my-mfa-readonly-role --output aws-clarity-report.json
+```
+
+- **Shared-config MFA profile:** configure `external_id` (if required) in `~/.aws/config` and run `aws-clarity scan --profile <mfa-role-profile>`. Do **not** combine this profile with `--role-arn` (which would initiate a second, conflicting role assumption).
+- **Custom role-assumption flow:** the CLI `--external-id` option applies **only** when used with `--role-arn` (passing `--external-id` without `--role-arn` is rejected with a validation error directing you to configure `external_id` in `~/.aws/config`).
+
+The AWS SDK (`botocore`) prompts for your 6-digit MFA code using masked terminal input (`getpass`), so the code is never echoed or handled by AWS Clarity CLI flags.
+
+#### Trust Policy & `ExternalId` Guidance
+
+- **TrustedPrincipalArn (prefer an exact IAM user or role ARN):** When deploying `infra/aws-clarity-readonly-role.yaml`, enter an exact IAM role ARN (for example, `arn:aws:iam::123456789012:role/YourSSOPermissionSetRole`) or exact IAM user ARN. Account-root ARNs (`arn:aws:iam::123456789012:root`) remain accepted for backward compatibility, but in AWS IAM an account-root ARN **delegates trust to the entire AWS account**—not only the root user—allowing any IAM user or role in that account with `sts:AssumeRole` permission to assume the role. AWS does not block root delegation.
+- **`ExternalId` is optional and is not a password or secret:** AWS defines `sts:ExternalId` as a confused-deputy mitigation mechanism for cross-account third-party delegation where a shared principal assumes roles across multiple customer accounts. Because the local-first `aws-clarity` CLI runs on your own workstation rather than from a shared central AWS account, `ExternalId` is optional in `aws-clarity-readonly-role.yaml` and is generally unnecessary for same-account local assumption using an exact trusted IAM principal. When a target role's trust policy does require `sts:ExternalId`, you must pass the matching `--external-id` (or set `external_id` in your AWS CLI profile)—the local CLI never silently substitutes a shared default `ExternalId`.
 
 Reports are saved locally with owner-only `0600` file permissions on macOS/Linux (POSIX); on Windows, standard user directory ACLs apply. Reports never contain AWS credentials.
 
