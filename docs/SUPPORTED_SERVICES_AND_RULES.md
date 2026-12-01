@@ -26,7 +26,7 @@ AWS Clarity v1 intentionally focuses on **10 core AWS services**, **17 resource 
 | 6 | **RDS** | Default (Free APIs) | RDS DB Instances | `RDS-001`–`RDS-004` (public access, encryption, deletion protection, automated backups) |
 | 7 | **DynamoDB** | Default (Free APIs) | DynamoDB Tables | `DDB-001` (AWS-owned default encryption passes), `DDB-002` (`INFO`, empty provisioned table) |
 | 8 | **EBS** | Default (Free APIs) | EBS Volumes, EBS Snapshots | `EBS-001`, `EBS-002`, `SNAP-001` (`INFO`, snapshot without original volume) |
-| 9 | **CloudWatch** | Default (Free APIs) | CloudWatch Alarms, CloudWatch Log Groups | `CW-001`, `CW-002` (`INFO`, `INSUFFICIENT_DATA`), `CW-003` (Never Expire) |
+| 9 | **CloudWatch** | Default (Free APIs) | CloudWatch Metric Alarms, CloudWatch Log Groups | `CW-001`, `CW-002` (`INFO`, `INSUFFICIENT_DATA`), `CW-003` (Never Expire). **Metric alarms:** assessed; **composite alarms:** not assessed; **log alarms:** not assessed. |
 | 10 | **CloudTrail** | Default (Free APIs) | CloudTrail Trails | `CT-001`–`CT-003` + `CT-000` missing-trail advisory (all-regions scans only; verify Organization trails / CloudTrail Lake separately) |
 
 ## Health Score Formula
@@ -47,6 +47,10 @@ Score = max(0, 100 - [10 * Critical + 4 * Warnings + 1 * Unused])
 - **IAM policy document & boundary limits:** IAM rules (`IAM-001`–`IAM-011`) inspect attached AWS-managed policy ARNs and inline policy documents, but **cannot** inspect customer-managed policy document bodies (`iam:GetPolicyVersion` is intentionally not requested) and **cannot** evaluate IAM permission boundaries or AWS Organizations SCPs.
 - **IAM group inheritance:** IAM user rules do **not** detect permissions inherited through IAM groups (`iam:ListGroupsForUser` / `iam:ListGroupPolicies` are not requested).
 - **Account-level S3 Public Access Block:** S3 rules inspect bucket-level Public Access Block (`s3:GetBucketPublicAccessBlock`) and cannot detect account-level S3 Public Access Block overrides (`s3control:GetPublicAccessBlock`).
+- **CloudWatch alarm type coverage:** The CloudWatch collector calls `DescribeAlarms` without supplying `AlarmTypes` and parses `MetricAlarms` returned by default:
+  - **Metric alarms:** assessed (`CW-001`, `CW-002`).
+  - **Composite alarms:** not assessed (not returned by `DescribeAlarms` when `AlarmTypes` is omitted).
+  - **Log alarms:** not assessed.
 - **CloudTrail Organizations & CloudTrail Lake:** CloudTrail checks inspect trails returned by `cloudtrail:DescribeTrails(includeShadowTrails=False)` and `cloudtrail:GetTrailStatus`. They do **not** detect AWS Organizations management-account trails covering a member account or CloudTrail Lake Event Data Stores—verify those separately before acting on `CT-000`.
 - **Regional timeout limits:** Local scans enforce a 90-second default time budget. If a large account or slow/unreachable region exceeds the timeout, coverage is marked `INCOMPLETE` and the health score is withheld; scope scans with `--regions us-east-1,eu-west-1` as needed.
 - **Heuristic `INFO` findings:** `EC2-001`, `NAT-002`, `S3-004`, `LAM-001`, `DDB-002`, `SNAP-001`, and `CW-002` are non-penalizing (`0` score impact) review notes for configurations that are frequently legitimate.

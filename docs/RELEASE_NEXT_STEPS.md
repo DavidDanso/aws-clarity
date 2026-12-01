@@ -31,7 +31,7 @@ Before promoting `v1.1.0` publicly:
 
 1. **Run `gitleaks` (or enable GitHub Secret Scanning + Push Protection)** in `DavidDanso/aws-clarity` repository settings so dedicated third-party secret scanning moves from `NOT VERIFIED` to `PASS`.
 2. **Confirm GitHub Private Vulnerability Reporting is enabled** in **Settings → Code security** so `https://github.com/DavidDanso/aws-clarity/security/advisories/new` works for external reporters.
-3. **Review owner AWS IAM key hygiene** (e.g., rotating or retiring the 252-day-old `danso` IAM user access key in favor of IAM Identity Center / GitHub OIDC for `deploy.yml`).
+3. **Review owner AWS IAM key hygiene** (e.g., rotating or retiring long-lived maintainer IAM user access keys in favor of MFA-protected role assumption and GitHub Actions OIDC for `deploy.yml`).
 
 ---
 

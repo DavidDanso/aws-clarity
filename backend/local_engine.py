@@ -219,6 +219,15 @@ def create_local_session(
     Never silently falls back to ambient credentials when an explicit profile or
     role ARN fails.
     """
+    if external_id is not None and str(external_id).strip() != "" and not (role_arn and str(role_arn).strip()):
+        raise ValueError(
+            "`--external-id` cannot be used without `--role-arn`.\n"
+            "  Why: The CLI `--external-id` option only applies when AWS Clarity performs local STS AssumeRole via `--role-arn`.\n"
+            "  Next: Either pass `--role-arn <RoleArn>` together with `--external-id`, or—if you are using an AWS CLI "
+            "shared-config role profile (including MFA role profiles)—configure `external_id = <value>` in "
+            "`~/.aws/config` and run with `--profile <name>` only."
+        )
+
     try:
         base_session = (
             boto3.Session(profile_name=profile, region_name=region_name)

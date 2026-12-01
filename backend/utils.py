@@ -9,7 +9,17 @@ from botocore.exceptions import ClientError
 from api_guard import wrap_client_with_guard
 from exceptions import InvalidRoleARNError, AssumeRoleError
 
-ROLE_ARN_PATTERN = re.compile(r"^arn:aws:iam::\d{12}:role/([\w+=,.@-]+/)*[\w+=,.@-]+$")
+# Supported AWS partitions for `--role-arn` validation:
+#   - `aws` (AWS Commercial)
+#   - `aws-us-gov` (AWS GovCloud (US))
+#   - `aws-cn` (AWS China)
+# Specialized isolated partitions (e.g., `aws-iso`, `aws-iso-b`, `aws-eusc`) are
+# not currently validated by `--role-arn`; use an AWS CLI `--profile` instead.
+SUPPORTED_AWS_PARTITIONS = ("aws", "aws-us-gov", "aws-cn")
+ROLE_ARN_PATTERN = re.compile(
+    r"^arn:(?:aws|aws-us-gov|aws-cn):iam::[0-9]{12}:role/([A-Za-z0-9_+=,.@-]+/)*[A-Za-z0-9_+=,.@-]+$",
+    re.ASCII,
+)
 EXTERNAL_ID_PATTERN = re.compile(r"^[A-Za-z0-9+=,.@:/_-]{2,128}$")
 DEFAULT_EXTERNAL_ID = "aws-clarity-scan"
 
@@ -135,7 +145,8 @@ class CachedSession:
 def validate_role_arn(role_arn: str) -> str:
     if not isinstance(role_arn, str) or not ROLE_ARN_PATTERN.match(role_arn.strip()):
         raise InvalidRoleARNError(
-            "The Role ARN format is invalid. Expected: arn:aws:iam::123456789012:role/RoleName"
+            "The Role ARN format is invalid. Expected: arn:<partition>:iam::123456789012:role/RoleName "
+            "(supported partitions: aws, aws-us-gov, aws-cn)"
         )
     return role_arn.strip()
 

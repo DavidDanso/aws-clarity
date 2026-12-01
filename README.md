@@ -140,7 +140,7 @@ aws-clarity/
 │       ├── pages/DashboardScreen.jsx # Dashboard, local Scan Diff, full & sanitized JSON/CSV exports
 │       ├── components/              # TopBar, ResourceTable, DetailDrawer, Coverage/Score/Checks/Trust modals
 │       └── utils/                   # reportImporter.js, reportSanitizer.js, constants.js, securityScore.js
-└── infra/                           # Legacy hosted Terraform (`scans_enabled = false` default; see migration guide)
+└── infra/                           # Static S3 + CloudFront hosting Terraform & customer read-only CloudFormation role template
 ```
 
 ---

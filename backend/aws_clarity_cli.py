@@ -138,7 +138,24 @@ def _print_prescan_confirmation_and_prompt(
     return answer in ("y", "yes")
 
 
+def _validate_auth_args(args: argparse.Namespace) -> str | None:
+    """Reject `--external-id` without `--role-arn` before any prompt or AWS API call."""
+    if getattr(args, "external_id", None) is not None and not (getattr(args, "role_arn", None) or "").strip():
+        return (
+            "`--external-id` cannot be used without `--role-arn`.\n"
+            "  Why: The CLI `--external-id` flag applies only to custom role assumption with `--role-arn`.\n"
+            "  Next: Either pass `--role-arn <RoleArn>` with `--external-id`, or—if you are using an AWS CLI "
+            "shared-config role profile (including MFA role profiles)—set `external_id = <value>` in "
+            "`~/.aws/config` and run with `--profile <name>` only."
+        )
+    return None
+
+
 def cmd_doctor(args: argparse.Namespace) -> int:
+    auth_err = _validate_auth_args(args)
+    if auth_err:
+        print(f"Error: {auth_err}", file=sys.stderr)
+        return 2
     try:
         session = create_local_session(
             profile=args.profile,
@@ -298,6 +315,11 @@ def _print_final_scan_summary(report: dict, output_path: str, include_s3: bool) 
 
 
 def cmd_scan(args: argparse.Namespace) -> int:
+    auth_err = _validate_auth_args(args)
+    if auth_err:
+        print(f"Error: {auth_err}", file=sys.stderr)
+        return 2
+
     include_s3 = bool(args.include_s3_checks)
     s3_confirmed = False
     if include_s3:

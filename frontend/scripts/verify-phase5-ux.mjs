@@ -17,6 +17,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { isAccountRootPrincipalArn, validateRoleArn } from "../src/utils/formatters.js";
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const frontendRoot = path.resolve(__dirname, "..");
 const repoRoot = path.resolve(frontendRoot, "..");
@@ -135,5 +137,55 @@ for (const [label, content] of [
     `${label} must disclose lack of independent third-party penetration test and formal certification`
   );
 }
+
+// 7. Customer onboarding IAM trust-hardening, ExternalId, MFA profile & ARN partition checks
+assert.ok(
+  setupFlat.includes("delegates trust to the entire AWS account") &&
+    setupFlat.includes("not only the root user"),
+  "SetupScreen must warn that account-root ARNs delegate trust to the entire AWS account"
+);
+assert.ok(
+  setupFlat.includes("not a password or secret") &&
+    setupFlat.includes("confused-deputy"),
+  "SetupScreen must clarify ExternalId is optional and not a password or secret"
+);
+assert.ok(
+  setupFlat.includes("mfa_serial") &&
+    setupFlat.includes("source_profile") &&
+    setupFlat.includes("duration_seconds") &&
+    setupFlat.includes("external_id = your-customer-specific-external-id") &&
+    setupFlat.includes("masked input"),
+  "SetupScreen must document AWS CLI shared-config MFA role profile usage including optional external_id"
+);
+assert.ok(
+  trustSrc.replace(/\s+/g, " ").includes("delegates trust to the entire AWS account"),
+  "TrustModal must include account-root delegation clarification"
+);
+
+// ARN partition validation & account-root principal detection
+for (const okArn of [
+  "arn:aws:iam::123456789012:role/AWSClarityLocalReadOnlyRole",
+  "arn:aws-us-gov:iam::123456789012:role/audit/GovAuditRole",
+  "arn:aws-cn:iam::123456789012:role/ChinaAuditRole",
+]) {
+  assert.equal(validateRoleArn(okArn), true, `Expected valid Role ARN: ${okArn}`);
+}
+for (const badArn of [
+  "arn:aws-fake:iam::123456789012:role/AuditRole",
+  "arn:aws:sts::123456789012:role/AuditRole",
+  "arn:aws:iam::123456789012:user/Alice",
+  "arn:aws:iam::123456789012:root",
+  "arn:aws:iam::12345:role/AuditRole",
+  "arn:aws:iam::١٢٣٤٥٦٧٨٩٠١٢:role/AuditRole",
+  "arn:aws:iam::123456789012:role/Rôle",
+  "not-an-arn",
+]) {
+  assert.equal(validateRoleArn(badArn), false, `Expected invalid Role ARN: ${badArn}`);
+}
+assert.equal(isAccountRootPrincipalArn("arn:aws:iam::123456789012:root"), true);
+assert.equal(isAccountRootPrincipalArn("arn:aws-us-gov:iam::123456789012:root"), true);
+assert.equal(isAccountRootPrincipalArn("arn:aws-cn:iam::123456789012:root"), true);
+assert.equal(isAccountRootPrincipalArn("arn:aws:iam::123456789012:role/ReadOnly"), false);
+assert.equal(isAccountRootPrincipalArn("arn:aws:iam::123456789012:user/Alice"), false);
 
 console.log("All Phase 5 usability, onboarding, accessibility, and documentation static checks passed.");

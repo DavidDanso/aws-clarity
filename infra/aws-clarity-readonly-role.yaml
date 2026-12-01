@@ -17,18 +17,27 @@ Parameters:
     Type: String
     AllowedPattern: "^arn:aws[a-z-]*:iam::[0-9]{12}:(root|user/.+|role/.+)$"
     Description: >
-      ARN of YOUR OWN IAM user, IAM role, or account root permitted to assume this
-      role locally via `aws-clarity scan --role-arn <RoleArn>` (for example:
-      arn:aws:iam::123456789012:role/YourSSOPermissionSetRole). Never enter a
-      third-party vendor account unless you intentionally trust it.
+      ARN of YOUR OWN IAM role or IAM user permitted to assume this role locally
+      via `aws-clarity scan --role-arn <RoleArn>` (recommended: an exact IAM role
+      or IAM user ARN, e.g. arn:aws:iam::123456789012:role/YourSSOPermissionSetRole
+      or arn:aws:iam::123456789012:user/YourAuditorUser). WARNING: Account-root
+      ARNs (arn:aws:iam::123456789012:root) remain accepted for backward
+      compatibility, but in AWS IAM an account-root ARN delegates trust to the
+      ENTIRE AWS account—not only the root user—allowing any IAM user or role in
+      that account with sts:AssumeRole permission to assume this role. Never enter
+      a third-party vendor account unless you intentionally trust it.
 
   ExternalId:
     Type: String
     Default: ""
     AllowedPattern: "^$|^[A-Za-z0-9+=,.@:/_-]{2,128}$"
     Description: >
-      Optional ExternalId condition for sts:AssumeRole (leave blank if assuming
-      from your own same-account IAM identity; recommended for cross-account trusts).
+      Optional sts:ExternalId condition value (not a password or secret; AWS
+      defines ExternalId as a confused-deputy mitigation for cross-account
+      third-party delegation where a shared principal assumes roles across
+      multiple accounts). Leave blank for same-account local assumption using an
+      exact trusted IAM user or role ARN. If set, pass the matching --external-id
+      to `aws-clarity` (or configure `external_id` in your AWS CLI profile).
 
   IncludeS3Checks:
     Type: String

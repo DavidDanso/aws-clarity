@@ -120,7 +120,12 @@ export default function TrustModal({ isOpen, onClose, dataControls = null }) {
             </h4>
             <p className="text-slate-300">
               Attach the read-only policy below to your own IAM Identity Center permission set or existing read-only IAM
-              role. You never create a trust relationship to an AWS Clarity AWS account.
+              role. You never create a trust relationship to an AWS Clarity AWS account. When using{" "}
+              <code className="text-slate-200">infra/aws-clarity-readonly-role.yaml</code>, prefer an exact IAM role or
+              IAM user ARN for <code className="text-slate-200">TrustedPrincipalArn</code> (an account-root{" "}
+              <code className="text-slate-200">:root</code> ARN delegates trust to the entire AWS account, not just the
+              root user). <code className="text-slate-200">ExternalId</code> is optional, is not a password or secret,
+              and is only needed when required by a cross-account trust policy.
             </p>
 
             <div className="rounded-xl bg-slate-950 border border-slate-800 divide-y divide-slate-800/70">
