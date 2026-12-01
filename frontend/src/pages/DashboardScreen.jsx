@@ -12,7 +12,7 @@ import {
   STATUS_COLOR,
 } from "../utils/constants";
 import { computeScore } from "../utils/securityScore";
-import { summarizeCoverage } from "../utils/coverageSummary";
+import { summarizeCoverage, validateServiceCoverageMetadata } from "../utils/coverageSummary";
 import { compareScans, getStableResourceId } from "../utils/scanComparison";
 import { SECURITY_CHECKS, evaluateCheckStatus } from "../utils/securityChecksCatalog";
 import {
@@ -110,16 +110,15 @@ export default function DashboardScreen({
   useDialogFocus(exportModalOpen, () => setExportModalOpen(false), exportDialogRef);
 
   const coverage = useMemo(() => scanResults?.coverage || {}, [scanResults]);
-  const coverageFailures = useMemo(() => coverage?.failures || [], [coverage]);
-  const skippedOptionalServices = useMemo(
-    () =>
-      Array.isArray(coverage?.services_skipped_optional)
-        ? coverage.services_skipped_optional
-        : (coverage?.service_summary || [])
-            .filter((s) => s.status === "SKIPPED_OPTIONAL")
-            .map((s) => s.service),
+  const coverageFailures = useMemo(
+    () => (Array.isArray(coverage?.failures) ? coverage.failures.filter((f) => f && typeof f === "object" && !Array.isArray(f)) : []),
     [coverage]
   );
+  const serviceCoverageValidation = useMemo(
+    () => validateServiceCoverageMetadata(coverage),
+    [coverage]
+  );
+  const skippedOptionalServices = serviceCoverageValidation.validSkippedOptionalServices;
   const accountAdvisories = useMemo(() => scanResults?.account_advisories || [], [scanResults]);
 
   const handleDiffFileSelected = async (e) => {
@@ -198,10 +197,10 @@ export default function DashboardScreen({
   const regionsSucceededCount = coverageSummary.regionsSucceeded.length;
 
   const previousScanIncomplete =
-    !previousScanResults?.coverage?.service_summary?.length ||
+    validateServiceCoverageMetadata(previousScanResults?.coverage).coverageMetadataInvalid ||
     previousScanResults?.coverage?.status === "INCOMPLETE" ||
     previousScanResults?.partial === true ||
-    (previousScanResults?.coverage?.failures || []).length > 0;
+    (Array.isArray(previousScanResults?.coverage?.failures) ? previousScanResults.coverage.failures.length : 0) > 0;
 
   const comparison = useMemo(
     () =>
@@ -486,12 +485,19 @@ export default function DashboardScreen({
                       <div className="flex items-center gap-2">
                         <span aria-hidden="true" className="w-2.5 h-2.5 rounded-full bg-orange-400 shrink-0" />
                         <h2 className="text-sm sm:text-base font-bold text-orange-200">
-                          Health score unavailable — {coverageSummary.coverageMetadataMissing ? "coverage metadata missing" : "assessment incomplete"}
+                          Health score unavailable —{" "}
+                          {coverageSummary.coverageMetadataMissing
+                            ? "coverage metadata missing"
+                            : coverageSummary.coverageMetadataInconsistent
+                            ? "coverage metadata incomplete or inconsistent"
+                            : "assessment incomplete"}
                         </h2>
                       </div>
                       <p className="text-xs text-slate-300 leading-relaxed">
                         {coverageSummary.coverageMetadataMissing
                           ? "This report is missing per-service coverage metadata, so we withhold the numeric score rather than assuming complete coverage."
+                          : coverageSummary.coverageMetadataInconsistent
+                          ? `This report's service coverage metadata is incomplete or inconsistent (${coverageSummary.metadataIssues.length} issue${coverageSummary.metadataIssues.length === 1 ? "" : "s"}), so we withhold the numeric score rather than assuming complete coverage.`
                           : regionsFailed.length > 0
                           ? `${regionsFailed.length} region${regionsFailed.length === 1 ? "" : "s"} couldn't be reached (${regionsFailed.join(", ")}), so we withhold the numeric score rather than guessing.`
                           : `${coverageFailures.length || coverageSummary.incompleteResourceCount || "Some"} check${(coverageFailures.length || coverageSummary.incompleteResourceCount) === 1 ? "" : "s"} couldn't finish, so we withhold the numeric score rather than guessing.`}

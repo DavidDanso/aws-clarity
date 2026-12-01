@@ -4,7 +4,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { computeScore, normalizeCategory } from "../src/utils/securityScore.js";
 import { evaluateCheckStatus, SECURITY_CHECKS } from "../src/utils/securityChecksCatalog.js";
-import { summarizeCoverage } from "../src/utils/coverageSummary.js";
+import { summarizeCoverage, validateServiceCoverageMetadata } from "../src/utils/coverageSummary.js";
+import { SERVICE_COVERAGE_MATRIX } from "../src/utils/constants.js";
 import { buildDemoScanData } from "../src/data/demoScanData.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -273,5 +274,372 @@ assert.ok(
     !dashSrc.includes("assessedServicesCount}/10 services"),
   "DashboardScreen.jsx must derive service and rule summaries from summarizeCoverage, never hardcoded 10/10 or 43 rules checked"
 );
+
+// 6. Stage 4B.1 Review Correction: Canonical service-catalogue validation (partial, duplicate, malformed, unexpected, conflicting)
+function buildCanonicalSummary(overrides = {}) {
+  return SERVICE_COVERAGE_MATRIX.map((m) => ({
+    service: m.service,
+    scope: m.scope,
+    status: overrides[m.service]?.status ?? "COMPLETE",
+    resource_count: overrides[m.service]?.resource_count ?? 1,
+    failure_count: overrides[m.service]?.failure_count ?? 0,
+    resource_types: m.resources.map((label) => ({ label })),
+  }));
+}
+
+function evalReportWithOverviewAndModalParity(report, resources = []) {
+  const validation = validateServiceCoverageMetadata(report?.coverage);
+  const checks = SECURITY_CHECKS.map((check) => ({
+    ...check,
+    eval: evaluateCheckStatus(
+      check,
+      resources,
+      validation.validSkippedOptionalServices,
+      Array.isArray(report?.coverage?.failures) ? report.coverage.failures : [],
+      Array.isArray(report?.coverage?.scanner_statuses) ? report.coverage.scanner_statuses : []
+    ),
+  }));
+  const overviewCov = summarizeCoverage(report, checks, resources);
+  // CoverageModal receives overviewCov from DashboardScreen and falls back to summarizeCoverage({ coverage }) if called standalone
+  const modalStandaloneCov = summarizeCoverage({ coverage: report?.coverage }, [], []);
+  assert.equal(overviewCov.servicesSupportedTotal, modalStandaloneCov.servicesSupportedTotal);
+  assert.equal(overviewCov.servicesTargetCount, modalStandaloneCov.servicesTargetCount);
+  assert.equal(overviewCov.servicesCompleteCount, modalStandaloneCov.servicesCompleteCount);
+  assert.equal(overviewCov.servicesUnknownCount, modalStandaloneCov.servicesUnknownCount);
+  assert.equal(overviewCov.coverageStatusLabel, modalStandaloneCov.coverageStatusLabel);
+  assert.equal(overviewCov.isIncomplete, modalStandaloneCov.isIncomplete);
+  assert.deepEqual(overviewCov.metadataIssues, modalStandaloneCov.metadataIssues);
+  assert.deepEqual(
+    overviewCov.serviceRows.map((r) => [r.service, r.status, r.resource_count]),
+    modalStandaloneCov.serviceRows.map((r) => [r.service, r.status, r.resource_count])
+  );
+  const score = computeScore(resources, overviewCov.isIncomplete, []);
+  return { overviewCov, score };
+}
+
+// 6a. All 10 expected services present and COMPLETE -> COMPLETE, 10/10, 43/43 evaluated, score available
+{
+  const report = {
+    schema_version: "aws-clarity-report/v1",
+    status: "COMPLETE",
+    partial: false,
+    coverage: {
+      status: "COMPLETE",
+      services_skipped_optional: [],
+      service_summary: buildCanonicalSummary(),
+      failures: [],
+      scanner_statuses: [],
+    },
+  };
+  const { overviewCov, score } = evalReportWithOverviewAndModalParity(report);
+  assert.equal(overviewCov.isIncomplete, false);
+  assert.equal(overviewCov.coverageStatusLabel, "COMPLETE");
+  assert.equal(overviewCov.servicesSupportedTotal, 10);
+  assert.equal(overviewCov.servicesTargetCount, 10);
+  assert.equal(overviewCov.servicesCompleteCount, 10);
+  assert.equal(overviewCov.servicesUnknownCount, 0);
+  assert.equal(overviewCov.rulesEvaluated, 43);
+  assert.equal(overviewCov.rulesUnverified, 0);
+  assert.equal(overviewCov.serviceSummaryText, "10/10 services complete");
+  assert.equal(overviewCov.rulesSummaryText, "43/43 rules evaluated");
+  assert.equal(score.isAvailable, true);
+  assert.equal(score.score, 100);
+}
+
+// 6b. Partial service_summary (8 rows or 9 rows all COMPLETE — e.g. RDS missing, or RDS+EBS missing) -> NEVER 8/8 or 9/9!
+{
+  const eightRows = buildCanonicalSummary().filter((s) => s.service !== "RDS" && s.service !== "EBS");
+  const report8 = {
+    schema_version: "aws-clarity-report/v1",
+    status: "COMPLETE",
+    coverage: {
+      status: "COMPLETE",
+      services_skipped_optional: [],
+      service_summary: eightRows,
+      failures: [],
+    },
+  };
+  const { overviewCov, score } = evalReportWithOverviewAndModalParity(report8);
+  assert.equal(overviewCov.servicesSupportedTotal, 10, "Denominator must stay 10, never shrink to 8");
+  assert.equal(overviewCov.servicesTargetCount, 10);
+  assert.equal(overviewCov.servicesCompleteCount, 8);
+  assert.equal(overviewCov.servicesUnknownCount, 2);
+  assert.equal(overviewCov.isIncomplete, true);
+  assert.equal(overviewCov.coverageStatusLabel, "INCOMPLETE");
+  assert.equal(overviewCov.coverageMetadataInconsistent, true);
+  assert.ok(!overviewCov.serviceSummaryText.includes("8/8"), "Must never display 8/8 complete");
+  assert.equal(overviewCov.serviceSummaryText, "8/10 services complete (2 unknown)");
+  const rdsRow = overviewCov.serviceRows.find((r) => r.service === "RDS");
+  const ebsRow = overviewCov.serviceRows.find((r) => r.service === "EBS");
+  assert.equal(rdsRow.status, "UNKNOWN");
+  assert.equal(rdsRow.resource_count, null, "Must never fabricate resource count for UNKNOWN service");
+  assert.equal(ebsRow.status, "UNKNOWN");
+  assert.equal(ebsRow.resource_count, null);
+  assert.equal(overviewCov.rulesUnverified, 7, "4 RDS rules + 3 EBS rules must be unverified");
+  assert.equal(overviewCov.rulesEvaluated, 36);
+  assert.equal(score.isAvailable, false, "Health score must be withheld on partial service summary");
+  assert.equal(score.score, null);
+}
+
+// 6c. One expected service missing from otherwise complete summary (9 rows)
+{
+  const nineRows = buildCanonicalSummary().filter((s) => s.service !== "DynamoDB");
+  const report9 = {
+    schema_version: "aws-clarity-report/v1",
+    status: "COMPLETE",
+    coverage: {
+      status: "COMPLETE",
+      services_skipped_optional: [],
+      service_summary: nineRows,
+      failures: [],
+    },
+  };
+  const { overviewCov, score } = evalReportWithOverviewAndModalParity(report9);
+  assert.equal(overviewCov.servicesSupportedTotal, 10);
+  assert.equal(overviewCov.servicesTargetCount, 10);
+  assert.equal(overviewCov.servicesCompleteCount, 9);
+  assert.equal(overviewCov.servicesUnknownCount, 1);
+  assert.equal(overviewCov.isIncomplete, true);
+  assert.equal(overviewCov.serviceSummaryText, "9/10 services complete (1 unknown)");
+  assert.equal(overviewCov.rulesEvaluated, 41);
+  assert.equal(overviewCov.rulesUnverified, 2);
+  assert.equal(score.isAvailable, false);
+}
+
+// 6d. One service duplicated -> duplicated service marked UNKNOWN, never COMPLETE, score withheld
+{
+  const dupRows = [
+    ...buildCanonicalSummary(),
+    { service: "EC2", status: "COMPLETE", resource_count: 99, failure_count: 0 },
+  ];
+  const reportDup = {
+    schema_version: "aws-clarity-report/v1",
+    status: "COMPLETE",
+    coverage: {
+      status: "COMPLETE",
+      services_skipped_optional: [],
+      service_summary: dupRows,
+      failures: [],
+    },
+  };
+  const { overviewCov, score } = evalReportWithOverviewAndModalParity(reportDup);
+  assert.equal(overviewCov.servicesSupportedTotal, 10);
+  assert.equal(overviewCov.serviceRows.length, 10);
+  assert.equal(overviewCov.servicesCompleteCount, 9);
+  assert.equal(overviewCov.servicesUnknownCount, 1);
+  assert.deepEqual(overviewCov.duplicateServices, ["EC2"]);
+  const ec2Row = overviewCov.serviceRows.find((r) => r.service === "EC2");
+  assert.equal(ec2Row.status, "UNKNOWN");
+  assert.equal(ec2Row.resource_count, null);
+  assert.equal(overviewCov.isIncomplete, true);
+  assert.equal(overviewCov.rulesUnverified, 7);
+  assert.equal(score.isAvailable, false);
+}
+
+// 6e. Unexpected service name added -> NEVER increases denominator above 10, marks INCOMPLETE, score withheld
+{
+  const extraRows = [
+    ...buildCanonicalSummary(),
+    { service: "EKS", status: "COMPLETE", resource_count: 5, failure_count: 0 },
+  ];
+  const reportExtra = {
+    schema_version: "aws-clarity-report/v1",
+    status: "COMPLETE",
+    coverage: {
+      status: "COMPLETE",
+      services_skipped_optional: [],
+      service_summary: extraRows,
+      failures: [],
+    },
+  };
+  const { overviewCov, score } = evalReportWithOverviewAndModalParity(reportExtra);
+  assert.equal(overviewCov.servicesSupportedTotal, 10, "Unexpected service must never inflate denominator");
+  assert.equal(overviewCov.serviceRows.length, 10);
+  assert.ok(!overviewCov.serviceRows.some((r) => r.service === "EKS"));
+  assert.deepEqual(overviewCov.unexpectedServices, ["EKS"]);
+  assert.equal(overviewCov.coverageMetadataInconsistent, true);
+  assert.equal(overviewCov.isIncomplete, true);
+  assert.equal(overviewCov.coverageStatusLabel, "INCOMPLETE");
+  assert.equal(overviewCov.serviceSummaryText, "10/10 services complete (metadata inconsistent)");
+  assert.equal(score.isAvailable, false);
+}
+
+// 6f. Malformed summary entries (null, primitive, missing service, bad resource_count) -> no crash, fail closed
+{
+  const malformedRows = [
+    null,
+    "EC2",
+    42,
+    { service: "", status: "COMPLETE" },
+    ...buildCanonicalSummary().filter((s) => s.service !== "Lambda"),
+    { service: "Lambda", status: "COMPLETE", resource_count: "not-a-number" },
+  ];
+  const reportMalformed = {
+    schema_version: "aws-clarity-report/v1",
+    status: "COMPLETE",
+    coverage: {
+      status: "COMPLETE",
+      services_skipped_optional: [],
+      service_summary: malformedRows,
+      failures: [null, "bad-failure"],
+    },
+  };
+  const { overviewCov, score } = evalReportWithOverviewAndModalParity(reportMalformed);
+  assert.equal(overviewCov.malformedEntriesCount, 4);
+  assert.equal(overviewCov.servicesSupportedTotal, 10);
+  const lamRow = overviewCov.serviceRows.find((r) => r.service === "Lambda");
+  assert.equal(lamRow.status, "UNKNOWN");
+  assert.equal(lamRow.resource_count, null);
+  assert.equal(overviewCov.isIncomplete, true);
+  assert.equal(score.isAvailable, false);
+}
+
+// 6g. Unsupported service status (e.g. "HEALTHY" on IAM, or "SKIPPED_OPTIONAL" on non-optional EC2) -> UNKNOWN, fail closed
+{
+  const badStatusRows = buildCanonicalSummary({
+    IAM: { status: "HEALTHY" },
+    EC2: { status: "SKIPPED_OPTIONAL" },
+  });
+  const reportBadStatus = {
+    schema_version: "aws-clarity-report/v1",
+    status: "COMPLETE",
+    coverage: {
+      status: "COMPLETE",
+      services_skipped_optional: [],
+      service_summary: badStatusRows,
+      failures: [],
+    },
+  };
+  const { overviewCov, score } = evalReportWithOverviewAndModalParity(reportBadStatus);
+  assert.equal(overviewCov.servicesSupportedTotal, 10);
+  assert.equal(overviewCov.servicesTargetCount, 10);
+  assert.equal(overviewCov.servicesCompleteCount, 8);
+  assert.equal(overviewCov.servicesUnknownCount, 2);
+  assert.equal(overviewCov.serviceRows.find((r) => r.service === "IAM").status, "UNKNOWN");
+  assert.equal(overviewCov.serviceRows.find((r) => r.service === "EC2").status, "UNKNOWN");
+  assert.equal(overviewCov.isIncomplete, true);
+  assert.equal(score.isAvailable, false);
+}
+
+// 6h. S3 explicitly skipped with all 9 other expected services represented & COMPLETE -> 9/9 complete, score available
+{
+  const validDefaultRows = buildCanonicalSummary({
+    S3: { status: "SKIPPED_OPTIONAL", resource_count: 0 },
+  });
+  const reportValidDefault = {
+    schema_version: "aws-clarity-report/v1",
+    status: "COMPLETE",
+    coverage: {
+      status: "COMPLETE",
+      services_skipped_optional: ["S3"],
+      service_summary: validDefaultRows,
+      failures: [],
+    },
+  };
+  const { overviewCov, score } = evalReportWithOverviewAndModalParity(reportValidDefault);
+  assert.equal(overviewCov.isIncomplete, false);
+  assert.equal(overviewCov.coverageStatusLabel, "COMPLETE");
+  assert.equal(overviewCov.servicesSupportedTotal, 10);
+  assert.equal(overviewCov.servicesSkippedCount, 1);
+  assert.equal(overviewCov.servicesTargetCount, 9);
+  assert.equal(overviewCov.servicesCompleteCount, 9);
+  assert.equal(overviewCov.serviceSummaryText, "9/9 services complete (S3 skipped)");
+  assert.equal(overviewCov.rulesEvaluated, 39);
+  assert.equal(overviewCov.rulesSkippedOptional, 4);
+  assert.equal(score.isAvailable, true);
+}
+
+// 6i. S3 explicitly skipped, but RDS missing -> MUST NOT claim 9/9 or 8/8; shows 8/9 (1 unknown, S3 skipped), score withheld
+{
+  const s3SkippedMissingRds = buildCanonicalSummary({
+    S3: { status: "SKIPPED_OPTIONAL", resource_count: 0 },
+  }).filter((s) => s.service !== "RDS");
+  const reportPartialS3Skip = {
+    schema_version: "aws-clarity-report/v1",
+    status: "COMPLETE",
+    coverage: {
+      status: "COMPLETE",
+      services_skipped_optional: ["S3"],
+      service_summary: s3SkippedMissingRds,
+      failures: [],
+    },
+  };
+  const { overviewCov, score } = evalReportWithOverviewAndModalParity(reportPartialS3Skip);
+  assert.equal(overviewCov.servicesSupportedTotal, 10);
+  assert.equal(overviewCov.servicesSkippedCount, 1);
+  assert.equal(overviewCov.servicesTargetCount, 9, "Target denominator must remain 9, not shrink to 8");
+  assert.equal(overviewCov.servicesCompleteCount, 8);
+  assert.equal(overviewCov.servicesUnknownCount, 1);
+  assert.equal(overviewCov.serviceRows.find((r) => r.service === "RDS").status, "UNKNOWN");
+  assert.equal(overviewCov.serviceRows.find((r) => r.service === "RDS").resource_count, null);
+  assert.equal(overviewCov.isIncomplete, true);
+  assert.equal(overviewCov.serviceSummaryText, "8/9 services complete (1 unknown, S3 skipped)");
+  assert.equal(overviewCov.rulesEvaluated, 35);
+  assert.equal(overviewCov.rulesUnverified, 4);
+  assert.equal(overviewCov.rulesSkippedOptional, 4);
+  assert.equal(score.isAvailable, false);
+}
+
+// 6j. Conflicts between services_skipped_optional and service_summary -> UNKNOWN, INCOMPLETE, score withheld
+{
+  // Conflict 1: services_skipped_optional says S3 skipped, service_summary says S3 COMPLETE
+  const reportConflict1 = {
+    schema_version: "aws-clarity-report/v1",
+    status: "COMPLETE",
+    coverage: {
+      status: "COMPLETE",
+      services_skipped_optional: ["S3"],
+      service_summary: buildCanonicalSummary({ S3: { status: "COMPLETE", resource_count: 2 } }),
+      failures: [],
+    },
+  };
+  const { overviewCov: c1, score: s1 } = evalReportWithOverviewAndModalParity(reportConflict1);
+  assert.equal(c1.isIncomplete, true);
+  assert.equal(c1.servicesTargetCount, 10);
+  assert.equal(c1.servicesCompleteCount, 9);
+  assert.equal(c1.servicesUnknownCount, 1);
+  assert.equal(c1.serviceRows.find((r) => r.service === "S3").status, "UNKNOWN");
+  assert.deepEqual(c1.conflictingSkippedServices, ["S3"]);
+  assert.equal(s1.isAvailable, false);
+
+  // Conflict 2: services_skipped_optional is [], service_summary says S3 SKIPPED_OPTIONAL
+  const reportConflict2 = {
+    schema_version: "aws-clarity-report/v1",
+    status: "COMPLETE",
+    coverage: {
+      status: "COMPLETE",
+      services_skipped_optional: [],
+      service_summary: buildCanonicalSummary({ S3: { status: "SKIPPED_OPTIONAL", resource_count: 0 } }),
+      failures: [],
+    },
+  };
+  const { overviewCov: c2, score: s2 } = evalReportWithOverviewAndModalParity(reportConflict2);
+  assert.equal(c2.isIncomplete, true);
+  assert.equal(c2.servicesTargetCount, 10);
+  assert.equal(c2.servicesCompleteCount, 9);
+  assert.equal(c2.servicesUnknownCount, 1);
+  assert.equal(c2.serviceRows.find((r) => r.service === "S3").status, "UNKNOWN");
+  assert.deepEqual(c2.conflictingSkippedServices, ["S3"]);
+  assert.equal(s2.isAvailable, false);
+
+  // Conflict 3: non-optional service EC2 listed in services_skipped_optional
+  const reportConflict3 = {
+    schema_version: "aws-clarity-report/v1",
+    status: "COMPLETE",
+    coverage: {
+      status: "COMPLETE",
+      services_skipped_optional: ["EC2"],
+      service_summary: buildCanonicalSummary(),
+      failures: [],
+    },
+  };
+  const { overviewCov: c3, score: s3 } = evalReportWithOverviewAndModalParity(reportConflict3);
+  assert.equal(c3.isIncomplete, true);
+  assert.equal(c3.servicesTargetCount, 10);
+  assert.equal(c3.servicesCompleteCount, 9);
+  assert.equal(c3.servicesUnknownCount, 1);
+  assert.equal(c3.serviceRows.find((r) => r.service === "EC2").status, "UNKNOWN");
+  assert.equal(s3.isAvailable, false);
+}
 
 console.log("All Phase 2 frontend rule catalog, coverage/scoring integrity, and absolute-URL checks passed.");

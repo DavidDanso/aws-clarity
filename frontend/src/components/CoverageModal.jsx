@@ -17,6 +17,8 @@ export default function CoverageModal({
   const summary = coverageSummary || summarizeCoverage({ coverage }, [], []);
   const isIncomplete = summary.isIncomplete;
   const coverageMetadataMissing = summary.coverageMetadataMissing;
+  const coverageMetadataInconsistent = summary.coverageMetadataInconsistent;
+  const metadataIssues = summary.metadataIssues || [];
   const failures = summary.failures;
   const serviceRows = summary.serviceRows;
   const skippedOptionalChecks = summary.skippedOptionalChecks;
@@ -25,6 +27,11 @@ export default function CoverageModal({
   const regionsSucceeded = summary.regionsSucceeded;
   const servicesCompleteCount = summary.servicesCompleteCount;
   const servicesTargetCount = summary.servicesTargetCount;
+  const servicesHaveGaps =
+    coverageMetadataMissing ||
+    coverageMetadataInconsistent ||
+    summary.servicesFailedCount > 0 ||
+    summary.servicesUnknownCount > 0;
 
   return (
     <div
@@ -83,7 +90,7 @@ export default function CoverageModal({
             </div>
             <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 text-center">
               <p className="text-[10px] uppercase font-semibold text-slate-400">Services Complete</p>
-              <p className={`text-sm font-bold mt-0.5 ${coverageMetadataMissing ? "text-orange-300" : "text-teal-400"}`}>
+              <p className={`text-sm font-bold mt-0.5 ${servicesHaveGaps ? "text-orange-300" : "text-teal-400"}`}>
                 {coverageMetadataMissing ? "Unknown" : `${servicesCompleteCount} / ${servicesTargetCount}`}
               </p>
             </div>
@@ -162,17 +169,36 @@ export default function CoverageModal({
             </div>
           )}
 
-          {/* Explicit Notice When Coverage Metadata Is Missing */}
-          {coverageMetadataMissing && (
-            <div className="rounded-lg bg-orange-950/25 border border-orange-500/35 p-3 space-y-1 text-[11px] text-orange-200">
+          {/* Explicit Notice When Coverage Metadata Is Missing or Inconsistent */}
+          {(coverageMetadataMissing || coverageMetadataInconsistent) && (
+            <div className="rounded-lg bg-orange-950/25 border border-orange-500/35 p-3 space-y-1.5 text-[11px] text-orange-200">
               <p className="font-semibold text-orange-300">
-                Coverage metadata missing — services cannot be assumed complete
+                {coverageMetadataMissing
+                  ? "Coverage metadata missing — services cannot be assumed complete"
+                  : "Service coverage metadata incomplete or inconsistent — health score withheld"}
               </p>
               <p className="text-orange-200/85 leading-relaxed">
-                This report does not include per-service coverage metadata (<code>coverage.service_summary</code>).
-                Services below are marked <code>UNKNOWN</code> and the numeric health score is withheld. Re-run{" "}
-                <code>aws-clarity scan</code> with the current CLI to generate full coverage telemetry.
+                {coverageMetadataMissing ? (
+                  <>
+                    This report does not include per-service coverage metadata (<code>coverage.service_summary</code>).
+                    Services below are marked <code>UNKNOWN</code> and the numeric health score is withheld. Re-run{" "}
+                    <code>aws-clarity scan</code> with the current CLI to generate full coverage telemetry.
+                  </>
+                ) : (
+                  <>
+                    The imported report&apos;s <code>coverage.service_summary</code> does not cleanly match AWS Clarity&apos;s{" "}
+                    {summary.servicesSupportedTotal} supported services. Affected services are marked{" "}
+                    <code>UNKNOWN</code> and overall coverage cannot be treated as complete:
+                  </>
+                )}
               </p>
+              {coverageMetadataInconsistent && metadataIssues.length > 0 && (
+                <ul className="list-disc pl-4 space-y-0.5 text-orange-200/90">
+                  {metadataIssues.map((issue, idx) => (
+                    <li key={idx}>{issue}</li>
+                  ))}
+                </ul>
+              )}
             </div>
           )}
 
@@ -199,6 +225,11 @@ export default function CoverageModal({
                       <p className="text-[10px] text-slate-400 mt-0.5 pl-5">
                         Resource types: {(svc.resource_types || []).map((rt) => rt.label).join(", ")}
                       </p>
+                      {svc.metadata_issue && (
+                        <p className="text-[10px] text-orange-300/90 mt-0.5 pl-5">
+                          {svc.metadata_issue}
+                        </p>
+                      )}
                     </div>
                     <div className="flex items-center gap-2 pl-5 sm:pl-0 shrink-0">
                       <span className="text-slate-400 font-mono">

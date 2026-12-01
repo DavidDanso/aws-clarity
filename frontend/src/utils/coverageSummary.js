@@ -1,76 +1,347 @@
 import { SERVICE_COVERAGE_MATRIX, SUPPORTED_SERVICES } from "./constants.js";
 
+const ALLOWED_SERVICE_STATUSES = new Set(["COMPLETE", "INCOMPLETE", "SKIPPED_OPTIONAL"]);
+const CANONICAL_SERVICES = SERVICE_COVERAGE_MATRIX.map((entry) => entry.service);
+const CANONICAL_SERVICE_SET = new Set(CANONICAL_SERVICES);
+const OPTIONAL_SERVICE_SET = new Set(
+  SERVICE_COVERAGE_MATRIX.filter((entry) => /\boptional\b/i.test(entry.scope || "")).map(
+    (entry) => entry.service
+  )
+);
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function buildUnknownRow(meta, reason = "") {
+  return {
+    service: meta.service,
+    scope: meta.scope,
+    status: "UNKNOWN",
+    resource_count: null,
+    failure_count: 0,
+    resource_types: meta.resources.map((label) => ({ label })),
+    ...(reason ? { metadata_issue: reason } : {}),
+  };
+}
+
+/**
+ * Validates `coverage.service_summary` and `coverage.services_skipped_optional`
+ * against the authoritative supported-service catalogue in `constants.js`.
+ *
+ * Never lets missing, duplicated, malformed, unexpected, or conflicting rows
+ * shrink the denominator or manufacture COMPLETE coverage.
+ */
+export function validateServiceCoverageMetadata(coverageInput) {
+  const coverage = isPlainObject(coverageInput) ? coverageInput : {};
+  const metadataIssues = [];
+
+  const hasRawServiceSummaryArray = Array.isArray(coverage.service_summary);
+  const rawServiceSummary = hasRawServiceSummaryArray ? coverage.service_summary : [];
+  const coverageMetadataMissing = !hasRawServiceSummaryArray || rawServiceSummary.length === 0;
+
+  if (coverage.service_summary !== undefined && !hasRawServiceSummaryArray) {
+    metadataIssues.push("coverage.service_summary is malformed (expected an array of service records).");
+  }
+
+  // Validate optional-skip declarations
+  const hasDeclaredSkippedArray = Array.isArray(coverage.services_skipped_optional);
+  if (coverage.services_skipped_optional !== undefined && !hasDeclaredSkippedArray) {
+    metadataIssues.push("coverage.services_skipped_optional is malformed (expected an array of service names).");
+  }
+  const declaredSkippedValid = new Set();
+  const declaredSkippedInvalid = new Set();
+  if (hasDeclaredSkippedArray) {
+    for (const item of coverage.services_skipped_optional) {
+      if (typeof item !== "string" || !item.trim()) {
+        metadataIssues.push("coverage.services_skipped_optional contains a malformed non-string entry.");
+        continue;
+      }
+      const svcName = item.trim();
+      if (!CANONICAL_SERVICE_SET.has(svcName)) {
+        declaredSkippedInvalid.add(svcName);
+        metadataIssues.push(
+          `coverage.services_skipped_optional lists unrecognized service '${svcName}'.`
+        );
+      } else if (!OPTIONAL_SERVICE_SET.has(svcName)) {
+        declaredSkippedInvalid.add(svcName);
+        metadataIssues.push(
+          `coverage.services_skipped_optional lists non-optional service '${svcName}'.`
+        );
+      } else {
+        declaredSkippedValid.add(svcName);
+      }
+    }
+  }
+
+  if (coverageMetadataMissing) {
+    const serviceRows = SERVICE_COVERAGE_MATRIX.map((meta) => buildUnknownRow(meta));
+    return {
+      coverageMetadataMissing: true,
+      coverageMetadataInconsistent: false,
+      coverageMetadataInvalid: true,
+      metadataIssues:
+        metadataIssues.length > 0
+          ? metadataIssues
+          : ["Missing per-service coverage metadata (coverage.service_summary)."],
+      serviceRows,
+      missingServices: [...CANONICAL_SERVICES],
+      duplicateServices: [],
+      unexpectedServices: [],
+      malformedEntriesCount: 0,
+      invalidStatusServices: [],
+      conflictingSkippedServices: [],
+      validSkippedOptionalServices: [],
+    };
+  }
+
+  // First pass: index raw entries, catching malformed, unexpected, and duplicate entries
+  const entriesByService = new Map();
+  const duplicateServices = new Set();
+  const unexpectedServices = [];
+  let malformedEntriesCount = 0;
+
+  for (let idx = 0; idx < rawServiceSummary.length; idx++) {
+    const entry = rawServiceSummary[idx];
+    if (!isPlainObject(entry) || typeof entry.service !== "string" || !entry.service.trim()) {
+      malformedEntriesCount++;
+      metadataIssues.push(
+        `Malformed service_summary entry at index ${idx} (missing valid service object).`
+      );
+      continue;
+    }
+
+    const svcName = entry.service.trim();
+    if (!CANONICAL_SERVICE_SET.has(svcName)) {
+      unexpectedServices.push(svcName);
+      metadataIssues.push(
+        `Unexpected service '${svcName}' in coverage.service_summary is outside AWS Clarity's ${SUPPORTED_SERVICES.length} supported services.`
+      );
+      continue;
+    }
+
+    if (entriesByService.has(svcName)) {
+      duplicateServices.add(svcName);
+      metadataIssues.push(`Duplicate coverage.service_summary entry for service '${svcName}'.`);
+      continue;
+    }
+
+    entriesByService.set(svcName, entry);
+  }
+
+  // Second pass: build authoritative 10-service rows strictly from SERVICE_COVERAGE_MATRIX
+  const serviceRows = [];
+  const missingServices = [];
+  const invalidStatusServices = [];
+  const conflictingSkippedServices = [];
+  const validSkippedOptionalServices = [];
+
+  for (const meta of SERVICE_COVERAGE_MATRIX) {
+    const svc = meta.service;
+    const isOptional = OPTIONAL_SERVICE_SET.has(svc);
+
+    if (declaredSkippedInvalid.has(svc)) {
+      conflictingSkippedServices.push(svc);
+      serviceRows.push(
+        buildUnknownRow(meta, `Non-optional service '${svc}' was listed in services_skipped_optional.`)
+      );
+      continue;
+    }
+
+    if (duplicateServices.has(svc)) {
+      serviceRows.push(
+        buildUnknownRow(meta, `Duplicate coverage.service_summary entries for '${svc}'.`)
+      );
+      continue;
+    }
+
+    const entry = entriesByService.get(svc);
+    if (!entry) {
+      missingServices.push(svc);
+      const reason = `Service '${svc}' is missing from coverage.service_summary.`;
+      metadataIssues.push(reason);
+      serviceRows.push(buildUnknownRow(meta, reason));
+      continue;
+    }
+
+    const rawStatus = typeof entry.status === "string" ? entry.status.trim() : "";
+    if (!ALLOWED_SERVICE_STATUSES.has(rawStatus)) {
+      invalidStatusServices.push(svc);
+      const reason = `Unsupported coverage status '${String(entry.status ?? "")}' for service '${svc}'.`;
+      metadataIssues.push(reason);
+      serviceRows.push(buildUnknownRow(meta, reason));
+      continue;
+    }
+
+    if (rawStatus === "SKIPPED_OPTIONAL" && !isOptional) {
+      invalidStatusServices.push(svc);
+      const reason = `Service '${svc}' cannot have status SKIPPED_OPTIONAL because it is not an optional service.`;
+      metadataIssues.push(reason);
+      serviceRows.push(buildUnknownRow(meta, reason));
+      continue;
+    }
+
+    // Check conflicts between coverage.services_skipped_optional and service_summary status
+    if (hasDeclaredSkippedArray) {
+      const declaredSkipped = declaredSkippedValid.has(svc);
+      if (declaredSkipped && rawStatus !== "SKIPPED_OPTIONAL") {
+        conflictingSkippedServices.push(svc);
+        const reason = `Conflicting coverage metadata for '${svc}': listed in services_skipped_optional but service_summary reports '${rawStatus}'.`;
+        metadataIssues.push(reason);
+        serviceRows.push(buildUnknownRow(meta, reason));
+        continue;
+      }
+      if (!declaredSkipped && rawStatus === "SKIPPED_OPTIONAL") {
+        conflictingSkippedServices.push(svc);
+        const reason = `Conflicting coverage metadata for '${svc}': service_summary reports SKIPPED_OPTIONAL but '${svc}' is absent from services_skipped_optional.`;
+        metadataIssues.push(reason);
+        serviceRows.push(buildUnknownRow(meta, reason));
+        continue;
+      }
+    }
+
+    // Validate numeric resource_count for non-skipped services (never fabricate counts on bad types)
+    let safeResourceCount = null;
+    if (rawStatus === "SKIPPED_OPTIONAL") {
+      safeResourceCount = 0;
+      validSkippedOptionalServices.push(svc);
+    } else if (
+      typeof entry.resource_count === "number" &&
+      Number.isFinite(entry.resource_count) &&
+      entry.resource_count >= 0
+    ) {
+      safeResourceCount = entry.resource_count;
+    } else if (entry.resource_count === undefined) {
+      safeResourceCount = 0;
+    } else {
+      const reason = `Malformed resource_count for service '${svc}' in coverage.service_summary.`;
+      metadataIssues.push(reason);
+      serviceRows.push(buildUnknownRow(meta, reason));
+      continue;
+    }
+
+    const safeFailureCount =
+      typeof entry.failure_count === "number" && Number.isFinite(entry.failure_count) && entry.failure_count >= 0
+        ? entry.failure_count
+        : 0;
+
+    const safeResourceTypes = Array.isArray(entry.resource_types)
+      ? entry.resource_types
+          .filter((rt) => isPlainObject(rt) && typeof rt.label === "string" && rt.label.trim())
+          .map((rt) => ({ label: rt.label }))
+      : [];
+
+    serviceRows.push({
+      service: svc,
+      scope: typeof entry.scope === "string" && entry.scope.trim() ? entry.scope : meta.scope,
+      status: rawStatus,
+      resource_count: safeResourceCount,
+      failure_count: safeFailureCount,
+      resource_types:
+        safeResourceTypes.length > 0
+          ? safeResourceTypes
+          : meta.resources.map((label) => ({ label })),
+    });
+  }
+
+  const coverageMetadataInconsistent = metadataIssues.length > 0;
+
+  return {
+    coverageMetadataMissing: false,
+    coverageMetadataInconsistent,
+    coverageMetadataInvalid: coverageMetadataInconsistent,
+    metadataIssues,
+    serviceRows,
+    missingServices,
+    duplicateServices: Array.from(duplicateServices),
+    unexpectedServices,
+    malformedEntriesCount,
+    invalidStatusServices,
+    conflictingSkippedServices,
+    validSkippedOptionalServices,
+  };
+}
+
 /**
  * Single source of truth for coverage, service-completion, and rule-evaluation
  * summaries shared by DashboardScreen and CoverageModal so the overview and
  * coverage breakdown can never contradict each other.
  */
 export function summarizeCoverage(scanResults = {}, evaluatedChecks = [], allResources = []) {
-  const coverage =
-    scanResults?.coverage && typeof scanResults.coverage === "object" && !Array.isArray(scanResults.coverage)
-      ? scanResults.coverage
-      : {};
+  const coverage = isPlainObject(scanResults?.coverage) ? scanResults.coverage : {};
 
-  const failures = Array.isArray(coverage.failures) ? coverage.failures : [];
-  const scannerStatuses = Array.isArray(coverage.scanner_statuses) ? coverage.scanner_statuses : [];
-  const rawServiceSummary = Array.isArray(coverage.service_summary) ? coverage.service_summary : [];
-  const hasServiceSummary = rawServiceSummary.length > 0;
-  const coverageMetadataMissing = !hasServiceSummary;
+  const failures = Array.isArray(coverage.failures)
+    ? coverage.failures.filter((f) => isPlainObject(f))
+    : [];
+  const scannerStatuses = Array.isArray(coverage.scanner_statuses)
+    ? coverage.scanner_statuses.filter((s) => isPlainObject(s))
+    : [];
+  const optionalChecks = Array.isArray(coverage.optional_checks)
+    ? coverage.optional_checks.filter((item) => isPlainObject(item))
+    : [];
 
-  const skippedOptionalServices = Array.isArray(coverage.services_skipped_optional)
-    ? coverage.services_skipped_optional
-    : rawServiceSummary.filter((s) => s?.status === "SKIPPED_OPTIONAL").map((s) => s.service);
+  const validation = validateServiceCoverageMetadata(coverage);
+  const {
+    coverageMetadataMissing,
+    coverageMetadataInconsistent,
+    coverageMetadataInvalid,
+    metadataIssues,
+    serviceRows,
+    missingServices,
+    duplicateServices,
+    unexpectedServices,
+    malformedEntriesCount,
+    invalidStatusServices,
+    conflictingSkippedServices,
+    validSkippedOptionalServices,
+  } = validation;
 
-  const optionalChecks = Array.isArray(coverage.optional_checks) ? coverage.optional_checks : [];
-  const skippedOptionalChecks = optionalChecks.filter((item) => item?.status === "SKIPPED_OPTIONAL");
+  const skippedOptionalChecks = optionalChecks.filter(
+    (item) =>
+      item.status === "SKIPPED_OPTIONAL" &&
+      validSkippedOptionalServices.includes(item.service)
+  );
 
-  // Never manufacture COMPLETE rows when coverage.service_summary is missing.
-  const serviceRows = hasServiceSummary
-    ? rawServiceSummary
-    : SERVICE_COVERAGE_MATRIX.map((m) => ({
-        service: m.service,
-        scope: m.scope,
-        status: skippedOptionalServices.includes(m.service) ? "SKIPPED_OPTIONAL" : "UNKNOWN",
-        resource_count: null,
-        failure_count: 0,
-        resource_types: m.resources.map((label) => ({ label })),
-      }));
-
-  const servicesSupportedTotal = serviceRows.length || SUPPORTED_SERVICES.length;
-  const servicesSkippedCount = serviceRows.filter((s) => s?.status === "SKIPPED_OPTIONAL").length;
-  const servicesCompleteCount = hasServiceSummary
-    ? serviceRows.filter((s) => s?.status === "COMPLETE").length
-    : 0;
-  const servicesUnknownCount = serviceRows.filter((s) => s?.status === "UNKNOWN").length;
-  const servicesFailedCount = serviceRows.filter(
-    (s) => s?.status !== "COMPLETE" && s?.status !== "SKIPPED_OPTIONAL" && s?.status !== "UNKNOWN"
-  ).length;
+  // Denominator is ALWAYS anchored to the canonical supported-service catalogue (10)
+  const servicesSupportedTotal = SERVICE_COVERAGE_MATRIX.length;
+  const servicesSkippedCount = validSkippedOptionalServices.length;
   const servicesTargetCount = Math.max(0, servicesSupportedTotal - servicesSkippedCount);
+  const servicesCompleteCount = serviceRows.filter((s) => s.status === "COMPLETE").length;
+  const servicesFailedCount = serviceRows.filter((s) => s.status === "INCOMPLETE").length;
+  const servicesUnknownCount = serviceRows.filter((s) => s.status === "UNKNOWN").length;
 
   const regionsScanned = Array.isArray(coverage.regions_scanned)
-    ? coverage.regions_scanned
+    ? coverage.regions_scanned.filter((r) => typeof r === "string" && r.trim())
     : Array.isArray(scanResults?.regions)
-    ? scanResults.regions
+    ? scanResults.regions.filter((r) => typeof r === "string" && r.trim())
     : [];
   const regionsFailed = Array.isArray(coverage.regions_failed)
-    ? coverage.regions_failed
-    : Array.from(new Set(failures.map((f) => f?.region).filter((r) => regionsScanned.includes(r))));
+    ? coverage.regions_failed.filter((r) => typeof r === "string" && r.trim())
+    : Array.from(
+        new Set(
+          failures
+            .map((f) => f.region)
+            .filter((r) => typeof r === "string" && regionsScanned.includes(r))
+        )
+      );
   const regionsSucceeded = Array.isArray(coverage.regions_succeeded)
-    ? coverage.regions_succeeded
+    ? coverage.regions_succeeded.filter((r) => typeof r === "string" && r.trim())
     : regionsScanned.filter((r) => !regionsFailed.includes(r));
 
-  const incompleteResourceCount = allResources.filter(
+  const safeResources = Array.isArray(allResources) ? allResources : [];
+  const incompleteResourceCount = safeResources.filter(
     (r) => r?.status === "INCOMPLETE" || r?.assessment?.status === "INCOMPLETE"
   ).length;
 
   const isIncomplete =
-    coverageMetadataMissing ||
+    coverageMetadataInvalid ||
     coverage.status === "INCOMPLETE" ||
     coverage.is_partial === true ||
     scanResults?.partial === true ||
     scanResults?.status === "INCOMPLETE" ||
     failures.length > 0 ||
     servicesFailedCount > 0 ||
+    servicesUnknownCount > 0 ||
     incompleteResourceCount > 0;
 
   const coverageStatusLabel = coverageMetadataMissing
@@ -79,42 +350,87 @@ export function summarizeCoverage(scanResults = {}, evaluatedChecks = [], allRes
     ? "INCOMPLETE"
     : "COMPLETE";
 
-  // Rule evaluation counts derived strictly from evaluatedChecks + coverage metadata
-  const rulesAvailable = evaluatedChecks.length;
-  const rulesSkippedOptional = evaluatedChecks.filter((c) => c?.eval?.status === "SKIPPED_OPTIONAL").length;
-  const rulesFailed = evaluatedChecks.filter((c) => c?.eval?.status === "CHECK_FAILED").length;
-  const rulesCanVerifyEvaluated = hasServiceSummary || scannerStatuses.length > 0;
-  const rulesEvaluated = rulesCanVerifyEvaluated
-    ? Math.max(0, rulesAvailable - rulesSkippedOptional - rulesFailed)
-    : 0;
+  // Rule evaluation counts: rules belonging to UNKNOWN services cannot count as evaluated
+  const safeChecks = Array.isArray(evaluatedChecks) ? evaluatedChecks : [];
+  const rulesAvailable = safeChecks.length;
+  const unknownServiceSet = new Set(
+    serviceRows.filter((s) => s.status === "UNKNOWN").map((s) => s.service)
+  );
+  const skippedServiceSet = new Set(validSkippedOptionalServices);
+  const rulesCanVerifyEvaluated = !coverageMetadataMissing;
+
+  let rulesEvaluated = 0;
+  let rulesSkippedOptional = 0;
+  let rulesFailed = 0;
+  let rulesUnverified = 0;
+
+  if (rulesCanVerifyEvaluated) {
+    for (const check of safeChecks) {
+      const evalStatus = check?.eval?.status;
+      if (skippedServiceSet.has(check?.service) || evalStatus === "SKIPPED_OPTIONAL") {
+        rulesSkippedOptional++;
+      } else if (unknownServiceSet.has(check?.service)) {
+        rulesUnverified++;
+      } else if (evalStatus === "CHECK_FAILED") {
+        rulesFailed++;
+      } else {
+        rulesEvaluated++;
+      }
+    }
+  } else {
+    rulesUnverified = rulesAvailable;
+  }
 
   let serviceSummaryText;
   if (coverageMetadataMissing) {
     serviceSummaryText = "Service coverage unknown";
-  } else if (servicesSkippedCount > 0) {
-    serviceSummaryText = `${servicesCompleteCount}/${servicesTargetCount} services complete (${skippedOptionalServices.join(", ")} skipped)`;
   } else {
-    serviceSummaryText = `${servicesCompleteCount}/${servicesTargetCount} services complete`;
+    const qualifiers = [];
+    if (servicesUnknownCount > 0) qualifiers.push(`${servicesUnknownCount} unknown`);
+    if (servicesSkippedCount > 0) {
+      qualifiers.push(`${validSkippedOptionalServices.join(", ")} skipped`);
+    }
+    if (coverageMetadataInconsistent && servicesUnknownCount === 0) {
+      qualifiers.push("metadata inconsistent");
+    }
+    serviceSummaryText =
+      qualifiers.length > 0
+        ? `${servicesCompleteCount}/${servicesTargetCount} services complete (${qualifiers.join(", ")})`
+        : `${servicesCompleteCount}/${servicesTargetCount} services complete`;
   }
 
   let rulesSummaryText;
   if (!rulesCanVerifyEvaluated) {
     rulesSummaryText = `${rulesAvailable} rules available (coverage unverified)`;
-  } else if (rulesFailed > 0 || rulesSkippedOptional > 0) {
+  } else {
     const qualifiers = [];
     if (rulesFailed > 0) qualifiers.push(`${rulesFailed} failed`);
+    if (rulesUnverified > 0) qualifiers.push(`${rulesUnverified} unverified`);
     if (rulesSkippedOptional > 0) qualifiers.push(`${rulesSkippedOptional} skipped`);
-    rulesSummaryText = `${rulesEvaluated}/${rulesAvailable} rules evaluated (${qualifiers.join(", ")})`;
-  } else {
-    rulesSummaryText = `${rulesEvaluated}/${rulesAvailable} rules evaluated`;
+    if (coverageMetadataInconsistent && rulesUnverified === 0 && rulesFailed === 0) {
+      qualifiers.push("metadata inconsistent");
+    }
+    rulesSummaryText =
+      qualifiers.length > 0
+        ? `${rulesEvaluated}/${rulesAvailable} rules evaluated (${qualifiers.join(", ")})`
+        : `${rulesEvaluated}/${rulesAvailable} rules evaluated`;
   }
 
   return {
     coverage,
     failures,
     scannerStatuses,
-    hasServiceSummary,
+    hasServiceSummary: !coverageMetadataMissing,
     coverageMetadataMissing,
+    coverageMetadataInconsistent,
+    coverageMetadataInvalid,
+    metadataIssues,
+    missingServices,
+    duplicateServices,
+    unexpectedServices,
+    malformedEntriesCount,
+    invalidStatusServices,
+    conflictingSkippedServices,
     serviceRows,
     servicesSupportedTotal,
     servicesTargetCount,
@@ -122,7 +438,7 @@ export function summarizeCoverage(scanResults = {}, evaluatedChecks = [], allRes
     servicesSkippedCount,
     servicesFailedCount,
     servicesUnknownCount,
-    skippedOptionalServices,
+    skippedOptionalServices: validSkippedOptionalServices,
     skippedOptionalChecks,
     regionsScanned,
     regionsSucceeded,
@@ -134,6 +450,7 @@ export function summarizeCoverage(scanResults = {}, evaluatedChecks = [], allRes
     rulesEvaluated,
     rulesSkippedOptional,
     rulesFailed,
+    rulesUnverified,
     rulesCanVerifyEvaluated,
     serviceSummaryText,
     rulesSummaryText,
