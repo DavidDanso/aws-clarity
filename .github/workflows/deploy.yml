@@ -2,19 +2,29 @@ name: static-frontend-aws-manual
 
 # Manual-only AWS static hosting workflow (S3 + CloudFront).
 # AWS Clarity is local-first: there is no hosted scanning backend, API Gateway,
-# Lambda, or DynamoDB. GitHub Pages (.github/workflows/pages.yml) is the
-# primary zero-cost host; this workflow manages the optional AWS static bridge.
+# Lambda, or DynamoDB.
+#
+# Authentication:
+#   Uses short-lived AWS credentials via GitHub Actions OIDC assuming the
+#   environment-scoped `AWS_ROLE_ARN` (`AWSClarityGitHubDeployProd`) restricted
+#   to `repo:DavidDanso/aws-clarity:environment:production` on `refs/heads/main`.
+#
+# Production destruction:
+#   Automated `terraform destroy` is deliberately excluded from GitHub Actions.
+#   Production teardown remains a controlled local operator operation using
+#   MFA-protected AWS credentials until independent two-person approval is
+#   configured on the `production-destroy` environment.
 on:
   workflow_dispatch:
     inputs:
       action:
-        description: "deploy or destroy"
+        description: "verify (non-destructive OIDC + Terraform refresh-only) or deploy"
         required: true
         type: choice
         options:
+          - verify
           - deploy
-          - destroy
-        default: deploy
+        default: verify
 
 # ---------------------------------------------------------------------------
 # Least-privilege token permissions
@@ -29,7 +39,205 @@ env:
 
 jobs:
   # -------------------------------------------------------------------------
-  # 1. BUILD & TEST — verify backend unit tests + static frontend invariants
+  # 1. VERIFY — Non-destructive OIDC auth, read-only AWS & Terraform refresh-only
+  # -------------------------------------------------------------------------
+  verify:
+    name: Verify AWS OIDC & Read-Only State
+    environment: production
+    if: ${{ github.event.inputs.action == 'verify' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Enforce execution from main branch only
+        shell: bash
+        run: |
+          if [ "${GITHUB_REF}" != "refs/heads/main" ]; then
+            echo "ERROR: verify must only run from refs/heads/main (got ${GITHUB_REF})." >&2
+            exit 1
+          fi
+
+      - name: Checkout code
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@e7f100cf4c008499ea8adda475de1042d6975c7b # v6.2.0
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          role-session-name: aws-clarity-prod-verify-${{ github.run_id }}
+          role-duration-seconds: 900
+          aws-region: us-east-1
+
+      - name: Verify OIDC caller identity (masked)
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, sys
+
+          run_id = os.environ["GITHUB_RUN_ID"]
+          proc = subprocess.run(
+              ["aws", "sts", "get-caller-identity", "--output", "json"],
+              capture_output=True, text=True, check=True,
+          )
+          ident = json.loads(proc.stdout)
+          account = ident["Account"]
+          arn = ident["Arn"]
+          masked = f"********{account[-4:]}"
+          print(f"::add-mask::{account}")
+          masked_arn = arn.replace(account, masked)
+          expected_suffix = f":assumed-role/AWSClarityGitHubDeployProd/aws-clarity-prod-verify-{run_id}"
+          print(f"Verified caller account: {masked}")
+          print(f"Verified caller ARN: {masked_arn}")
+          if not arn.endswith(expected_suffix):
+              print(f"ERROR: Unexpected assumed role ARN suffix (expected {expected_suffix})", file=sys.stderr)
+              sys.exit(1)
+          PY
+
+      - name: Read-only Terraform state checks & explicit negative denials
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, subprocess, sys
+
+          def run_aws(args):
+              return subprocess.run(
+                  ["aws", "--region", "us-east-1"] + args,
+                  capture_output=True, text=True, check=False,
+              )
+
+          # Positive read-only checks on production Terraform state object
+          head = run_aws([
+              "s3api", "head-object",
+              "--bucket", "cloudlabs-tf-state",
+              "--key", "aws-clarity/terraform.tfstate",
+              "--output", "json",
+          ])
+          if head.returncode != 0:
+              print(f"ERROR: head-object on prod state failed: {head.stderr.strip()}", file=sys.stderr)
+              sys.exit(1)
+          head_meta = json.loads(head.stdout)
+          print(
+              f"PASS: prod state object readable "
+              f"(SSE={head_meta.get('ServerSideEncryption')}, bytes={head_meta.get('ContentLength')})"
+          )
+
+          lst = run_aws([
+              "s3api", "list-objects-v2",
+              "--bucket", "cloudlabs-tf-state",
+              "--prefix", "aws-clarity/terraform.tfstate",
+              "--max-keys", "5",
+              "--output", "json",
+          ])
+          if lst.returncode != 0:
+              print(f"ERROR: prefixed list-objects-v2 on prod state failed: {lst.stderr.strip()}", file=sys.stderr)
+              sys.exit(1)
+          keys = [o["Key"] for o in json.loads(lst.stdout).get("Contents", [])]
+          print(f"PASS: prefixed prod state listing succeeded (keys={keys})")
+
+          # Explicit negative permission checks — must fail strictly with AccessDenied / 403
+          negative_cases = [
+              (
+                  "unprefixed state-bucket listing",
+                  ["s3api", "list-objects-v2", "--bucket", "cloudlabs-tf-state", "--max-keys", "1"],
+              ),
+              (
+                  "dev state prefix listing",
+                  ["s3api", "list-objects-v2", "--bucket", "cloudlabs-tf-state", "--prefix", "aws-clarity/dev/", "--max-keys", "1"],
+              ),
+              (
+                  "dev state object read",
+                  ["s3api", "head-object", "--bucket", "cloudlabs-tf-state", "--key", "aws-clarity/dev/terraform.tfstate"],
+              ),
+          ]
+          for label, cmd in negative_cases:
+              res = run_aws(cmd)
+              err = (res.stderr or "").strip()
+              if res.returncode == 0:
+                  print(f"ERROR: Negative check '{label}' unexpectedly succeeded!", file=sys.stderr)
+                  sys.exit(1)
+              if "AccessDenied" not in err and "403" not in err and "Forbidden" not in err:
+                  print(f"ERROR: Negative check '{label}' failed with unexpected error (not AccessDenied/403): {err}", file=sys.stderr)
+                  sys.exit(1)
+              print(f"PASS: Negative check '{label}' explicitly denied (AccessDenied/403)")
+          PY
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Cache Terraform providers
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: infra/.terraform
+          key: terraform-${{ hashFiles('infra/.terraform.lock.hcl') }}
+          restore-keys: |
+            terraform-
+
+      - name: Terraform Init
+        run: terraform -chdir=infra init -input=false
+
+      - name: Terraform Validate
+        run: terraform -chdir=infra validate
+
+      - name: Terraform Refresh-Only Plan (Non-Destructive)
+        run: terraform -chdir=infra plan -refresh-only -lock=true -input=false
+
+      - name: Read-only checks against live production S3 & CloudFront resources
+        shell: bash
+        run: |
+          BUCKET_NAME="$(terraform -chdir=infra output -raw s3_bucket_name)"
+          DIST_ID="$(terraform -chdir=infra output -raw cloudfront_distribution_id)"
+          export BUCKET_NAME DIST_ID
+          python3 - <<'PY'
+          import json, os, subprocess, sys
+
+          bucket = os.environ["BUCKET_NAME"]
+          dist_id = os.environ["DIST_ID"]
+
+          def aws_json(args):
+              proc = subprocess.run(
+                  ["aws", "--region", "us-east-1"] + args + ["--output", "json"],
+                  capture_output=True, text=True, check=False,
+              )
+              if proc.returncode != 0:
+                  print(f"ERROR: aws {' '.join(args[:3])} failed: {proc.stderr.strip()}", file=sys.stderr)
+                  sys.exit(1)
+              return json.loads(proc.stdout)
+
+          pab = aws_json(["s3api", "get-public-access-block", "--bucket", bucket])
+          enc = aws_json(["s3api", "get-bucket-encryption", "--bucket", bucket])
+          objs = aws_json(["s3api", "list-objects-v2", "--bucket", bucket, "--max-keys", "5"])
+          print(
+              f"PASS: frontend bucket {bucket} readable "
+              f"(PAB={pab['PublicAccessBlockConfiguration']}, "
+              f"SSE={enc['ServerSideEncryptionConfiguration']['Rules'][0]['ApplyServerSideEncryptionByDefault']['SSEAlgorithm']}, "
+              f"sample_objects={objs.get('KeyCount')})"
+          )
+
+          dist_resp = aws_json(["cloudfront", "get-distribution", "--id", dist_id])
+          dist = dist_resp["Distribution"]
+          cfg = dist["DistributionConfig"]
+          oac_id = cfg["Origins"]["Items"][0]["OriginAccessControlId"]
+          rhp_id = cfg["DefaultCacheBehavior"]["ResponseHeadersPolicyId"]
+          print(
+              f"PASS: CloudFront distribution {dist['Id']} readable "
+              f"(status={dist['Status']}, enabled={cfg['Enabled']}, domain={dist['DomainName']})"
+          )
+
+          oac = aws_json(["cloudfront", "get-origin-access-control", "--id", oac_id])["OriginAccessControl"]
+          print(f"PASS: CloudFront OAC {oac['Id']} readable (name={oac['OriginAccessControlConfig']['Name']})")
+
+          rhp = aws_json(["cloudfront", "get-response-headers-policy", "--id", rhp_id])["ResponseHeadersPolicy"]
+          print(f"PASS: CloudFront RHP {rhp['Id']} readable (name={rhp['ResponseHeadersPolicyConfig']['Name']})")
+          print("Non-destructive OIDC verification complete (no apply, destroy, S3 sync, or CloudFront invalidation executed).")
+          PY
+
+  # -------------------------------------------------------------------------
+  # 2. BUILD & TEST — verify backend unit tests + static frontend invariants
   # -------------------------------------------------------------------------
   build:
     name: Build & Test
@@ -40,10 +248,10 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 #v6.0.3
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
 
       - name: Set up Python
-        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 #v6.2.0
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
@@ -72,30 +280,40 @@ jobs:
           node scripts/verify-phase3-security.mjs
 
   # -------------------------------------------------------------------------
-  # 2. DEPLOY — Terraform apply (S3 + CloudFront) + S3 sync + CF invalidation
+  # 3. DEPLOY — Terraform apply (S3 + CloudFront) + S3 sync + CF invalidation
   # -------------------------------------------------------------------------
   deploy:
     needs: build
     name: Deploy Static Frontend
     environment: production
-    if: ${{ github.event.inputs.action == 'deploy' }}
+    if: ${{ github.event.inputs.action == 'deploy' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      id-token: write
     outputs:
       cloudfront_url: ${{ steps.tf_outputs.outputs.cloudfront_url }}
       s3_bucket_name: ${{ steps.tf_outputs.outputs.s3_bucket_name }}
 
     steps:
-      - name: Checkout code
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 #v6.0.3
+      - name: Enforce execution from main branch only
+        shell: bash
+        run: |
+          if [ "${GITHUB_REF}" != "refs/heads/main" ]; then
+            echo "ERROR: deploy must only run from refs/heads/main (got ${GITHUB_REF})." >&2
+            exit 1
+          fi
 
-      - name: Configure AWS credentials
+      - name: Checkout code
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+
+      - name: Configure AWS credentials (OIDC)
         uses: aws-actions/configure-aws-credentials@e7f100cf4c008499ea8adda475de1042d6975c7b # v6.2.0
         with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-region: ${{ secrets.AWS_REGION }}
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          role-session-name: aws-clarity-prod-deploy-${{ github.run_id }}
+          role-duration-seconds: 1800
+          aws-region: us-east-1
 
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
@@ -112,16 +330,16 @@ jobs:
             terraform-
 
       - name: Terraform Init
-        run: terraform -chdir=infra init
+        run: terraform -chdir=infra init -input=false
 
       - name: Terraform Validate
         run: terraform -chdir=infra validate
 
       - name: Terraform Plan
-        run: terraform -chdir=infra plan -out=tfplan
+        run: terraform -chdir=infra plan -out=tfplan -input=false
 
       - name: Terraform Apply
-        run: terraform -chdir=infra apply tfplan
+        run: terraform -chdir=infra apply -input=false tfplan
 
       - name: Terraform Outputs
         id: tf_outputs
@@ -155,52 +373,3 @@ jobs:
             --distribution-id ${{ steps.tf_outputs.outputs.cloudfront_distribution_id }} \
             --paths "/*"
           echo "✅ CloudFront cache invalidated (${{ steps.tf_outputs.outputs.cloudfront_url }})"
-
-  # -------------------------------------------------------------------------
-  # 3. DESTROY — Manual teardown of optional AWS static bridge
-  # -------------------------------------------------------------------------
-  destroy:
-    name: Terraform Destroy
-    environment: production-destroy
-    if: ${{ github.event.inputs.action == 'destroy' }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 #v6.0.3
-
-      - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@e7f100cf4c008499ea8adda475de1042d6975c7b # v6.2.0
-        with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-region: ${{ secrets.AWS_REGION }}
-
-      - name: Setup Terraform
-        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
-        with:
-          terraform_version: ${{ env.TF_VERSION }}
-          terraform_wrapper: false
-
-      - name: Cache Terraform providers
-        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: infra/.terraform
-          key: terraform-${{ hashFiles('infra/.terraform.lock.hcl') }}
-          restore-keys: |
-            terraform-
-
-      - name: Terraform Init
-        run: terraform -chdir=infra init
-
-      - name: Confirm destroy target
-        run: |
-          echo "=========================================="
-          echo "  DESTROY requested by: ${{ github.actor }}"
-          echo "  Run ID: ${{ github.run_id }}"
-          echo "  Timestamp: $(date -u +"%Y-%m-%dT%H:%M:%SZ")"
-          echo "=========================================="
-
-      - name: Terraform Destroy
-        run: terraform -chdir=infra destroy -auto-approve -input=false
