@@ -9,17 +9,20 @@ from botocore.exceptions import ClientError
 from api_guard import wrap_client_with_guard
 from exceptions import InvalidRoleARNError, AssumeRoleError
 
-# Supported AWS partitions for `--role-arn` validation:
-#   - `aws` (AWS Commercial)
-#   - `aws-us-gov` (AWS GovCloud (US))
-#   - `aws-cn` (AWS China)
-# Specialized isolated partitions (e.g., `aws-iso`, `aws-iso-b`, `aws-eusc`) are
-# not currently validated by `--role-arn`; use an AWS CLI `--profile` instead.
-SUPPORTED_AWS_PARTITIONS = ("aws", "aws-us-gov", "aws-cn")
+# Supported AWS partition for AWS Clarity v1:
+#   - `aws` (AWS Commercial partition only)
+# AWS GovCloud (`aws-us-gov`), AWS China (`aws-cn`), and isolated partitions
+# (`aws-iso`, `aws-iso-b`, `aws-eusc`) are explicitly NOT supported in this release.
+SUPPORTED_AWS_PARTITIONS = ("aws",)
 ROLE_ARN_PATTERN = re.compile(
-    r"^arn:(?:aws|aws-us-gov|aws-cn):iam::[0-9]{12}:role/([A-Za-z0-9_+=,.@-]+/)*[A-Za-z0-9_+=,.@-]+$",
+    r"^arn:aws:iam::[0-9]{12}:role/([A-Za-z0-9_+=,.@-]+/)*[A-Za-z0-9_+=,.@-]+$",
     re.ASCII,
 )
+_UNSUPPORTED_PARTITION_ARN_RE = re.compile(
+    r"^arn:(aws-[a-z0-9-]+):(?:iam|sts):",
+    re.ASCII,
+)
+_UNSUPPORTED_REGION_PREFIXES = ("us-gov-", "cn-", "us-iso", "eu-isoe-", "us-isof-", "eusc-")
 EXTERNAL_ID_PATTERN = re.compile(r"^[A-Za-z0-9+=,.@:/_-]{2,128}$")
 DEFAULT_EXTERNAL_ID = "aws-clarity-scan"
 
@@ -28,6 +31,56 @@ _CREDENTIAL_VALUE_RE = re.compile(
     r"(?i)(aws_secret_access_key|aws_session_token|SecretAccessKey|SessionToken|SecurityToken)\s*([:=])\s*([^\s,'\"\}]+)"
 )
 _ACCESS_KEY_ID_RE = re.compile(r"\b(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}\b")
+
+
+def mask_access_key_id(key_id: str | None) -> str:
+    """Mask an IAM Access Key ID so full identifiers are never retained in reports.
+
+    Preserves only a short prefix and trailing characters (e.g. `AKIA************MPLE`)
+    so engineers can distinguish multiple keys on the same IAM user for IAM-010 remediation
+    without storing complete Access Key IDs.
+    """
+    if not key_id or not isinstance(key_id, str):
+        return "****"
+    cleaned = key_id.strip()
+    if not cleaned:
+        return "****"
+    if "*" in cleaned:
+        return cleaned
+    if len(cleaned) >= 12:
+        return f"{cleaned[:4]}{'*' * (len(cleaned) - 8)}{cleaned[-4:]}"
+    if len(cleaned) >= 6:
+        return f"{cleaned[:4]}****{cleaned[-2:]}"
+    return "****"
+
+
+def validate_commercial_aws_partition(
+    *,
+    region_name: str | None = None,
+    caller_arn: str | None = None,
+) -> None:
+    """Reject non-commercial AWS partitions (e.g., GovCloud or China) before scanning."""
+    if isinstance(region_name, str) and region_name.strip():
+        low_region = region_name.strip().lower()
+        for prefix in _UNSUPPORTED_REGION_PREFIXES:
+            if low_region.startswith(prefix):
+                raise RuntimeError(
+                    f"Unsupported AWS region '{region_name.strip()}' (non-commercial AWS partition).\n"
+                    "  Why: AWS Clarity currently supports the standard commercial AWS partition ('aws') only. "
+                    "AWS GovCloud (aws-us-gov), AWS China (aws-cn), and isolated partitions are not supported in this release.\n"
+                    "  Next: Use a standard commercial AWS account and commercial AWS regions (for example, us-east-1 or eu-west-1)."
+                )
+    if isinstance(caller_arn, str) and caller_arn.strip():
+        arn = caller_arn.strip()
+        match = _UNSUPPORTED_PARTITION_ARN_RE.match(arn)
+        if match:
+            partition = match.group(1)
+            raise RuntimeError(
+                f"Unsupported AWS partition '{partition}' detected for active AWS identity.\n"
+                "  Why: AWS Clarity currently supports the standard commercial AWS partition ('aws') only. "
+                "AWS GovCloud (aws-us-gov), AWS China (aws-cn), and isolated partitions are not supported in this release.\n"
+                "  Next: Authenticate with a standard commercial AWS account (`arn:aws:...`) before running AWS Clarity."
+            )
 
 
 def redact_credential_strings(text: str | None) -> str:
@@ -143,12 +196,26 @@ class CachedSession:
 
 
 def validate_role_arn(role_arn: str) -> str:
-    if not isinstance(role_arn, str) or not ROLE_ARN_PATTERN.match(role_arn.strip()):
+    if not isinstance(role_arn, str):
         raise InvalidRoleARNError(
-            "The Role ARN format is invalid. Expected: arn:<partition>:iam::123456789012:role/RoleName "
-            "(supported partitions: aws, aws-us-gov, aws-cn)"
+            "The Role ARN format is invalid. Expected commercial AWS IAM Role ARN: "
+            "arn:aws:iam::123456789012:role/RoleName (commercial AWS partition 'aws' only)."
         )
-    return role_arn.strip()
+    cleaned = role_arn.strip()
+    unsupported_match = _UNSUPPORTED_PARTITION_ARN_RE.match(cleaned)
+    if unsupported_match:
+        partition = unsupported_match.group(1)
+        raise InvalidRoleARNError(
+            f"Unsupported AWS partition '{partition}' in Role ARN. AWS Clarity currently supports "
+            "the standard commercial AWS partition ('aws') only (expected: arn:aws:iam::123456789012:role/RoleName). "
+            "AWS GovCloud (aws-us-gov), AWS China (aws-cn), and isolated partitions are not supported in this release."
+        )
+    if not ROLE_ARN_PATTERN.match(cleaned):
+        raise InvalidRoleARNError(
+            "The Role ARN format is invalid. Expected commercial AWS IAM Role ARN: "
+            "arn:aws:iam::123456789012:role/RoleName (commercial AWS partition 'aws' only)."
+        )
+    return cleaned
 
 
 def validate_external_id(external_id: str | None) -> str:

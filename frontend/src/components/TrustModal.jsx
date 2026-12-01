@@ -230,7 +230,8 @@ export default function TrustModal({ isOpen, onClose, dataControls = null }) {
                 <ul className="list-disc pl-4 space-y-0.5 text-slate-400">
                   <li>S3 object listings or contents (no <code className="text-slate-300">s3:ListBucket</code> / <code className="text-slate-300">s3:GetObject</code>)</li>
                   <li>RDS rows, DynamoDB items, Lambda source code, or CloudWatch log events</li>
-                  <li>AWS access keys, secret keys, session tokens, or IAM passwords</li>
+                  <li>AWS secret access keys, session tokens, or IAM passwords (IAM Access Key IDs are read via <code className="text-slate-300">iam:ListAccessKeys</code> only to detect active keys &gt;90 days old and are masked in reports, never stored in full)</li>
+                  <li>Non-<code className="text-slate-300">Name</code> resource tags (only the sanitized <code className="text-slate-300">Name</code> tag is kept for display; avoid putting sensitive data in resource <code className="text-slate-300">Name</code> tags)</li>
                 </ul>
               </div>
             </div>

@@ -107,12 +107,14 @@ def _print_prescan_confirmation_and_prompt(
     print(f"  Optional S3 Checks  : {'ENABLED (with consent)' if include_s3 else 'OFF (default)'}", file=sys.stderr)
     print(f"  Potential AWS Cost  : {charges_display}", file=sys.stderr)
     print(
-        "  Collected           : Allowlisted configuration metadata only (no resource modifications).",
+        "  Collected           : Allowlisted configuration metadata, sanitized resource Name tags (for display),\n"
+        "                        and masked IAM Access Key IDs for age checks (no resource modifications).",
         file=sys.stderr,
     )
     print(
         "  NOT Collected       : S3 object lists/contents, RDS/DynamoDB rows, Lambda code or env var values,\n"
-        "                        resource tag values, free-text descriptions, CloudWatch log events, credentials.",
+        "                        non-Name resource tags, free-text descriptions, CloudWatch log events,\n"
+        "                        full Access Key IDs, secret access keys, session tokens, or IAM passwords.",
         file=sys.stderr,
     )
     print(

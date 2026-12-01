@@ -42,6 +42,7 @@ Score = max(0, 100 - [10 * Critical + 4 * Warnings + 1 * Unused])
 
 ## Known Limitations (v1)
 
+- **Commercial AWS partition only:** AWS Clarity v1 supports the **standard commercial AWS partition (`aws`) only** across commercial AWS regions. AWS GovCloud (`aws-us-gov`), AWS China (`aws-cn`), and isolated partitions are not supported in this release.
 - **Supported services & resource types:** Covers only the **10 AWS services** and **17 resource types** listed above (43 resource rules + `CT-000`).
 - **Unsupported AWS services:** Does **not** inspect EKS, ECS, KMS, Route 53, CloudFront, API Gateway, SQS, SNS, Secrets Manager, ElastiCache, or any AWS service outside the 10 listed above.
 - **IAM policy document & boundary limits:** IAM rules (`IAM-001`–`IAM-011`) inspect attached AWS-managed policy ARNs and inline policy documents, but **cannot** inspect customer-managed policy document bodies (`iam:GetPolicyVersion` is intentionally not requested) and **cannot** evaluate IAM permission boundaries or AWS Organizations SCPs.

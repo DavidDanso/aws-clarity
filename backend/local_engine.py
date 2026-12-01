@@ -47,6 +47,7 @@ from utils import (
     CachedSession,
     SCAN_BOTO_CONFIG,
     redact_credential_strings,
+    validate_commercial_aws_partition,
     validate_external_id,
     validate_role_arn,
 )
@@ -228,6 +229,8 @@ def create_local_session(
             "`~/.aws/config` and run with `--profile <name>` only."
         )
 
+    validate_commercial_aws_partition(region_name=region_name)
+
     try:
         base_session = (
             boto3.Session(profile_name=profile, region_name=region_name)
@@ -241,6 +244,10 @@ def create_local_session(
             "  Refusing to fall back to default credentials so AWS Clarity never scans the wrong account.\n"
             "  Next: Run `aws configure list-profiles` to view configured profiles, then re-run with `--profile <name>`."
         ) from exc
+
+    configured_region = getattr(base_session, "region_name", None)
+    if isinstance(configured_region, str) and configured_region.strip():
+        validate_commercial_aws_partition(region_name=configured_region)
 
     if not role_arn:
         return base_session
@@ -278,13 +285,18 @@ def create_local_session(
 
 def verify_identity(session) -> dict:
     """Verify active local AWS identity via sts:GetCallerIdentity (never returns credentials)."""
+    session_region = getattr(session, "region_name", None)
+    if isinstance(session_region, str) and session_region.strip():
+        validate_commercial_aws_partition(region_name=session_region)
     try:
         raw_sts = session.client("sts", region_name="us-east-1", config=SCAN_BOTO_CONFIG)
         sts = wrap_client_with_guard(raw_sts, "sts", include_s3=False)
         ident = sts.get_caller_identity()
+        caller_arn = str(ident.get("Arn", ""))
+        validate_commercial_aws_partition(caller_arn=caller_arn)
         return {
             "account_id": str(ident["Account"]),
-            "caller_arn": str(ident.get("Arn", "")),
+            "caller_arn": caller_arn,
             "user_id": str(ident.get("UserId", "")),
         }
     except NoCredentialsError as exc:
@@ -486,6 +498,8 @@ def run_local_scan(
         target_regions = list(dict.fromkeys(r.strip() for r in regions if isinstance(r, str) and r.strip()))
         if not target_regions:
             raise ValueError("At least one AWS region must be specified.")
+        for target_reg in target_regions:
+            validate_commercial_aws_partition(region_name=target_reg)
         region_discovery = {"mode": "user_selected", "status": "COMPLETE", "count": len(target_regions)}
 
     if region_discovery.get("status") == "INCOMPLETE":

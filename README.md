@@ -31,6 +31,7 @@ With **AWS Clarity Local-First**:
 
 AWS Clarity is designed to be transparent about what it checks and what it does **not** check:
 
+- **Commercial AWS partition only:** Supports the **standard commercial AWS partition (`aws`) only** across commercial AWS regions. AWS GovCloud (`aws-us-gov`), AWS China (`aws-cn`), and isolated partitions are not supported in this release.
 - **Supported scope:** Inspects **10 AWS services**, **17 resource types**, and **43 deterministic rules** (plus account-level `CT-000`): EC2, VPC, IAM, Lambda, RDS, DynamoDB, EBS, CloudWatch, CloudTrail (default), and optional S3 (`--include-s3-checks`).
 - **Unsupported AWS services:** Does not inspect EKS, ECS, KMS, Route 53, CloudFront, API Gateway, SQS, SNS, Secrets Manager, ElastiCache, or other AWS services outside the 10 listed above.
 - **IAM policy depth:** IAM checks inspect attached AWS-managed policy ARNs and inline policies, but **cannot** inspect customer-managed policy document bodies, IAM permission boundaries, SCPs, or permissions inherited through IAM groups.

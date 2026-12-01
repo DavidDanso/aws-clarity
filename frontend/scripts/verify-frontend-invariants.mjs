@@ -13,6 +13,8 @@ import { computeScore } from "../src/utils/securityScore.js";
 import { evaluateCheckStatus, SECURITY_CHECKS } from "../src/utils/securityChecksCatalog.js";
 import { parseLocalAssessmentReport } from "../src/utils/reportImporter.js";
 import { buildInventoryCSV, sanitizeReportForSharing } from "../src/utils/reportSanitizer.js";
+import { isAccountRootPrincipalArn, validateRoleArn } from "../src/utils/formatters.js";
+import { extractAccountIdFromArn } from "../src/utils/connectionStorage.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const frontendRoot = path.resolve(__dirname, "..");
@@ -167,5 +169,21 @@ if (fs.existsSync(distIndexPath)) {
     );
   }
 }
+
+// 8. Commercial AWS partition-only ARN validation & privacy disclosure wording invariants
+assert.equal(validateRoleArn("arn:aws:iam::123456789012:role/AWSClarityLocalReadOnlyRole"), true);
+assert.equal(validateRoleArn("arn:aws-us-gov:iam::123456789012:role/GovRole"), false);
+assert.equal(validateRoleArn("arn:aws-cn:iam::123456789012:role/ChinaRole"), false);
+assert.equal(extractAccountIdFromArn("arn:aws:iam::123456789012:role/AWSClarityLocalReadOnlyRole"), "123456789012");
+assert.equal(extractAccountIdFromArn("arn:aws-us-gov:iam::123456789012:role/GovRole"), "");
+assert.equal(isAccountRootPrincipalArn("arn:aws:iam::123456789012:root"), true);
+assert.equal(isAccountRootPrincipalArn("arn:aws-us-gov:iam::123456789012:root"), false);
+assert.equal(isAccountRootPrincipalArn("arn:aws-cn:iam::123456789012:root"), false);
+
+const trustSrc = fs.readFileSync(path.join(frontendRoot, "src", "components", "TrustModal.jsx"), "utf8").replace(/\s+/g, " ");
+const setupSrc = fs.readFileSync(path.join(frontendRoot, "src", "pages", "SetupScreen.jsx"), "utf8").replace(/\s+/g, " ");
+assert.ok(!trustSrc.includes("AWS access keys, secret keys"), "TrustModal must not claim Access Key IDs are never accessed");
+assert.ok(trustSrc.includes("masked in reports"), "TrustModal must disclose masked IAM Access Key IDs");
+assert.ok(setupSrc.includes("sanitized resource Name tags"), "SetupScreen must disclose sanitized Name tag collection");
 
 console.log("All local-first privacy, report import, sanitization, CSP, and coverage invariants passed.");
