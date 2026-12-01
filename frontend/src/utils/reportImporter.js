@@ -1,6 +1,8 @@
 import { RESOURCE_COLLECTION_KEYS } from "./constants.js";
 
 export const MAX_REPORT_BYTES = 25 * 1024 * 1024; // 25 MB safety limit
+export const CURRENT_SCHEMA_VERSION = "aws-clarity-report/v1";
+export const SUPPORTED_SCHEMA_VERSIONS = new Set([CURRENT_SCHEMA_VERSION]);
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const CREDENTIAL_KEYS_NORMALIZED = new Set([
   "secretaccesskey",
@@ -216,6 +218,23 @@ export function parseLocalAssessmentReport(rawText, fileSizeBytes = null) {
   if (recognizedCollectionCount === 0) {
     throw new Error(
       "No recognized AWS Clarity resource collections were found in this JSON file."
+    );
+  }
+
+  const schemaVersion = typeof safe.schema_version === "string" ? safe.schema_version.trim() : "";
+  if (!schemaVersion) {
+    throw new Error(
+      "Unsupported or missing report `schema_version`. " +
+        `Why: This file does not declare a supported AWS Clarity report schema (expected '${CURRENT_SCHEMA_VERSION}'). ` +
+        "Next: Generate a new report using `aws-clarity scan --output aws-clarity-report.json` and import that file."
+    );
+  }
+  if (!SUPPORTED_SCHEMA_VERSIONS.has(schemaVersion)) {
+    throw new Error(
+      `Unsupported report schema version '${schemaVersion}'. ` +
+        `Supported version(s): ${Array.from(SUPPORTED_SCHEMA_VERSIONS).join(", ")}. ` +
+        "Why: Importing an unrecognized report schema could misinterpret findings or coverage. " +
+        "Next: Use a matching version of the AWS Clarity CLI and web dashboard, or re-run `aws-clarity scan --output aws-clarity-report.json`."
     );
   }
 

@@ -27,11 +27,19 @@ export function normalizeCategory(category, severity) {
   if (
     category === "Potential Cost Waste" ||
     category === "Cost Risk" ||
-    category === "Unused" ||
-    severity === "UNUSED"
+    category === "Unused"
   ) {
     return "Potential Cost Waste";
   }
+  if (
+    category === "Operational Concern" ||
+    category === "Reliability" ||
+    category === "Hygiene"
+  ) {
+    return "Operational Concern";
+  }
+  // Fall back to severity only when no explicit backend rule category was provided
+  if (severity === "UNUSED") return "Potential Cost Waste";
   return "Operational Concern";
 }
 
@@ -45,6 +53,11 @@ export function computeScore(allResources = [], isIncompleteCoverage = false, ac
   let securityRisks = 0;
   let operationalConcerns = 0;
   let potentialCostWaste = 0;
+  let criticalResources = 0;
+  let warningResources = 0;
+  let costWasteResources = 0;
+  let criticalAdvisories = 0;
+  let warningAdvisories = 0;
 
   for (const r of allResources) {
     const issues = r.issues || [];
@@ -56,25 +69,48 @@ export function computeScore(allResources = [], isIncompleteCoverage = false, ac
       healthy++;
     }
 
+    let hasCrit = false;
+    let hasWarn = false;
+    let hasCost = false;
+
     for (const issue of issues) {
       const sev = issue.severity || "";
-      if (sev === "CRITICAL") critical++;
-      else if (sev === "WARNING") warning++;
-      else if (sev === "UNUSED") unused++;
-      else if (sev === "INFO") info++;
+      if (sev === "CRITICAL") {
+        critical++;
+        hasCrit = true;
+      } else if (sev === "WARNING") {
+        warning++;
+        hasWarn = true;
+      } else if (sev === "UNUSED") {
+        unused++;
+      } else if (sev === "INFO") {
+        info++;
+      }
 
       const cat = normalizeCategory(issue.category, sev);
       if (cat === "Security Risk") securityRisks++;
-      else if (cat === "Potential Cost Waste") potentialCostWaste++;
-      else operationalConcerns++;
+      else if (cat === "Potential Cost Waste") {
+        potentialCostWaste++;
+        hasCost = true;
+      } else operationalConcerns++;
     }
+
+    if (hasCrit) criticalResources++;
+    if (hasWarn) warningResources++;
+    if (hasCost) costWasteResources++;
   }
 
   for (const adv of Array.isArray(accountAdvisories) ? accountAdvisories : []) {
     const sev = adv?.severity || "";
-    if (sev === "CRITICAL") critical++;
-    else if (sev === "WARNING") warning++;
-    else if (sev === "INFO") info++;
+    if (sev === "CRITICAL") {
+      critical++;
+      criticalAdvisories++;
+    } else if (sev === "WARNING") {
+      warning++;
+      warningAdvisories++;
+    } else if (sev === "INFO") {
+      info++;
+    }
 
     const cat = normalizeCategory(adv?.category, sev);
     if (cat === "Security Risk") securityRisks++;
@@ -131,6 +167,11 @@ export function computeScore(allResources = [], isIncompleteCoverage = false, ac
     operationalConcerns,
     potentialCostWaste,
     costAndUnusedFindings: potentialCostWaste,
+    criticalResources,
+    warningResources,
+    costWasteResources,
+    criticalAdvisories,
+    warningAdvisories,
     needsAttention,
     totalResources,
     totalFindings,
