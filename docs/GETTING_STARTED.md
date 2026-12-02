@@ -130,7 +130,7 @@ aws-clarity scan --profile my-readonly-profile --yes --include-s3-checks --confi
 
 #### A. Role without an MFA trust requirement (`--role-arn`)
 
-Use your normal AWS profile with `--role-arn` (no AWS Clarity central AWS account is involved; `--role-arn` validates standard `aws`, GovCloud `aws-us-gov`, and China `aws-cn` partitions—for specialized isolated partitions such as `aws-iso` or `aws-eusc`, authenticate directly with `--profile`):
+Use your normal AWS profile with `--role-arn` (no AWS Clarity central AWS account is involved; AWS Clarity currently supports the **standard commercial AWS partition (`aws`) only**—AWS GovCloud `aws-us-gov`, AWS China `aws-cn`, and isolated partitions are not supported in this release):
 
 ```bash
 aws-clarity scan --profile my-profile --role-arn arn:aws:iam::123456789012:role/AWSClarityLocalReadOnlyRole --output aws-clarity-report.json

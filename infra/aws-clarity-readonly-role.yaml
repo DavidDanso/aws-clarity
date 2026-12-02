@@ -1,10 +1,13 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >
-  AWS Clarity — Least-Privilege Customer-Owned Read-Only IAM Role for Local Scanning.
+  AWS Clarity — Least-Privilege Customer-Owned Read-Only IAM Role for Local Scanning
+  (Standard Commercial AWS Partition Only).
   Grants ONLY the exact read-only metadata actions from `aws-clarity policy`
   (28 default zero-request-charge actions, plus 6 optional S3 metadata actions when
-  IncludeS3Checks=true). Never grants write, delete, or customer-data read access,
-  and never trusts any external AWS Clarity vendor account.
+  IncludeS3Checks=true). Supports standard commercial AWS (`arn:aws:...`) accounts
+  only; AWS GovCloud (`aws-us-gov`) and AWS China (`aws-cn`) are not supported in
+  this release. Never grants write, delete, or customer-data read access, and never
+  trusts any external AWS Clarity vendor account.
 
 Parameters:
   RoleName:
@@ -15,17 +18,19 @@ Parameters:
 
   TrustedPrincipalArn:
     Type: String
-    AllowedPattern: "^arn:aws[a-z-]*:iam::[0-9]{12}:(root|user/.+|role/.+)$"
+    AllowedPattern: "^arn:aws:iam::[0-9]{12}:(root|user/.+|role/.+)$"
     Description: >
-      ARN of YOUR OWN IAM role or IAM user permitted to assume this role locally
-      via `aws-clarity scan --role-arn <RoleArn>` (recommended: an exact IAM role
-      or IAM user ARN, e.g. arn:aws:iam::123456789012:role/YourSSOPermissionSetRole
-      or arn:aws:iam::123456789012:user/YourAuditorUser). WARNING: Account-root
-      ARNs (arn:aws:iam::123456789012:root) remain accepted for backward
-      compatibility, but in AWS IAM an account-root ARN delegates trust to the
-      ENTIRE AWS account—not only the root user—allowing any IAM user or role in
-      that account with sts:AssumeRole permission to assume this role. Never enter
-      a third-party vendor account unless you intentionally trust it.
+      Commercial AWS (`arn:aws:iam::...`) ARN of YOUR OWN IAM role or IAM user permitted
+      to assume this role locally via `aws-clarity scan --role-arn <RoleArn>` (recommended:
+      an exact IAM role or IAM user ARN, e.g. arn:aws:iam::123456789012:role/YourSSOPermissionSetRole
+      or arn:aws:iam::123456789012:user/YourAuditorUser). Only the standard commercial AWS
+      partition (`aws`) is supported in this release (AWS GovCloud `aws-us-gov` and AWS
+      China `aws-cn` are not supported). WARNING: Account-root ARNs
+      (arn:aws:iam::123456789012:root) remain accepted for backward compatibility, but in
+      AWS IAM an account-root ARN delegates trust to the ENTIRE AWS account—not only the
+      root user—allowing any IAM user or role in that account with sts:AssumeRole
+      permission to assume this role. Never enter a third-party vendor account unless you
+      intentionally trust it.
 
   ExternalId:
     Type: String

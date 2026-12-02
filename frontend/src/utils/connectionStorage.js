@@ -1,13 +1,13 @@
-import { generateExternalId } from "./formatters.js";
+import { generateExternalId, validateRoleArn } from "./formatters.js";
 
 export const SESSION_KEY = "aws_clarity_session_v2";
 export const CONNECTION_PREFS_KEY = "aws_clarity_connection_prefs_v1";
 const LEGACY_EXTERNAL_ID_KEY = "aws_clarity_external_id";
 
-const ACCOUNT_FROM_ARN_RE = /^arn:aws:iam::(\d{12}):role\//;
+const ACCOUNT_FROM_ARN_RE = /^arn:aws:iam::([0-9]{12}):role\//;
 
 export function extractAccountIdFromArn(roleArn) {
-  if (typeof roleArn !== "string") return "";
+  if (!validateRoleArn(roleArn)) return "";
   const match = roleArn.trim().match(ACCOUNT_FROM_ARN_RE);
   return match ? match[1] : "";
 }

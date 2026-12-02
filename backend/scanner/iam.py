@@ -4,6 +4,7 @@ import re
 import urllib.parse
 from botocore.exceptions import ClientError
 from exceptions import ScannerError
+from utils import mask_access_key_id
 
 _AWS_ACCOUNT_OR_ARN_RE = re.compile(r"^(?:\*|\d{12}|arn:aws[a-z-]*:(?:iam|sts)::\d{12}:[^\s]+)$")
 
@@ -231,7 +232,7 @@ def _inspect_user(iam, user):
         for key_page in iam.get_paginator("list_access_keys").paginate(UserName=user_name):
             for k in key_page.get("AccessKeyMetadata", []):
                 keys.append({
-                    "access_key_id": k.get("AccessKeyId"),
+                    "access_key_id": mask_access_key_id(k.get("AccessKeyId")),
                     "status": k.get("Status"),
                     "create_date": k.get("CreateDate"),
                 })

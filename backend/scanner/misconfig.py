@@ -2,6 +2,7 @@ import concurrent.futures
 import datetime
 import re
 from botocore.exceptions import ClientError
+from utils import mask_access_key_id
 
 SENSITIVE_DB_PORTS = {
     1433: "MSSQL",
@@ -1785,7 +1786,9 @@ def evaluate(
                             unparseable_key_date = True
                             continue
                         if (now - created).days > 90:
-                            stale_keys.append(f"{k.get('access_key_id')} ({(now - created).days}d)")
+                            stale_keys.append(
+                                f"{mask_access_key_id(k.get('access_key_id'))} ({(now - created).days}d)"
+                            )
                     if unparseable_key_date and not stale_keys:
                         rule_errors["IAM-010"] = "Could not parse CreateDate on an active IAM access key."
                     if stale_keys:

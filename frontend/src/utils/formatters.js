@@ -1,7 +1,8 @@
-const ROLE_ARN_REGEX =
-  /^arn:(?:aws|aws-us-gov|aws-cn):iam::\d{12}:role\/([\w+=,.@-]+\/)*[\w+=,.@-]+$/;
-const ACCOUNT_ROOT_PRINCIPAL_ARN_REGEX =
-  /^arn:(?:aws|aws-us-gov|aws-cn):iam::\d{12}:root$/;
+export const SUPPORTED_AWS_PARTITIONS = ["aws"];
+export const ROLE_ARN_REGEX =
+  /^arn:aws:iam::[0-9]{12}:role\/([A-Za-z0-9_+=,.@-]+\/)*[A-Za-z0-9_+=,.@-]+$/;
+export const ACCOUNT_ROOT_PRINCIPAL_ARN_REGEX =
+  /^arn:aws:iam::[0-9]{12}:root$/;
 const EXTERNAL_ID_REGEX = /^[A-Za-z0-9+=,.@:/_-]{2,128}$/;
 
 export function validateRoleArn(arn) {

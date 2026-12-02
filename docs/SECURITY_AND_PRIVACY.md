@@ -20,7 +20,9 @@
 
 - **Allowed outbound destinations:** Official AWS SDK service endpoints for the regions you scan (`sts`, `ec2`, `iam`, `lambda`, `rds`, `dynamodb`, `monitoring`, `logs`, `cloudtrail`, plus `s3` only if `--include-s3-checks` is confirmed).
 - **Zero telemetry or external services:** No analytics, crash reporters, update-check pings, or AWS Clarity backend URLs exist in the CLI.
-- **Zero credential leakage:** Credentials are never logged, printed to stdout/stderr, or written to output reports.
+- **Zero credential leakage:** AWS secret access keys, session tokens, and IAM passwords are never accessed, logged, printed, or written to output reports. IAM Access Key IDs are read via `iam:ListAccessKeys` solely to evaluate active key age (`IAM-010`) and are masked in reports (e.g., `AKIA************XXXX`) rather than stored in full.
+- **Resource `Name` tags:** For EC2, VPC, and EBS resources, only the sanitized `Name` tag (up to 128 chars) may be collected for display; all other resource tags are discarded at the collector boundary. Avoid placing sensitive information in resource `Name` tags if you do not want it included in local reports.
+- **Commercial AWS partition only:** AWS Clarity v1 supports the standard commercial AWS partition (`aws`) only (AWS GovCloud `aws-us-gov`, AWS China `aws-cn`, and isolated partitions are not supported in this release).
 
 ## 3. Browser & Static Website Protections
 
