@@ -24,8 +24,21 @@ function getDisplayedStatus(resource) {
   return resource?.status || "INCOMPLETE";
 }
 
-function hasCostOrUnusedFinding(resource) {
-  if (resource?.status === "UNUSED") return true;
+function hasCriticalFinding(resource) {
+  return (
+    getDisplayedStatus(resource) === "CRITICAL" ||
+    (resource?.issues || []).some((i) => i?.severity === "CRITICAL")
+  );
+}
+
+function hasWarningFinding(resource) {
+  return (
+    getDisplayedStatus(resource) === "WARNING" ||
+    (resource?.issues || []).some((i) => i?.severity === "WARNING")
+  );
+}
+
+function hasPotentialCostWaste(resource) {
   return (resource?.issues || []).some(
     (i) => normalizeCategory(i?.category, i?.severity) === "Potential Cost Waste"
   );
@@ -87,11 +100,11 @@ export default function ResourceTable({
     let incomplete = 0;
     for (const r of resources) {
       const st = getDisplayedStatus(r);
-      if (st === "CRITICAL") critical++;
-      else if (st === "WARNING") warning++;
-      else if (st === "HEALTHY") healthy++;
+      if (hasCriticalFinding(r)) critical++;
+      if (hasWarningFinding(r)) warning++;
+      if (st === "HEALTHY") healthy++;
       else if (st === "INCOMPLETE") incomplete++;
-      if (hasCostOrUnusedFinding(r)) costUnused++;
+      if (hasPotentialCostWaste(r)) costUnused++;
       if (hasInfoObservation(r)) info++;
     }
     return { all: resources.length, critical, warning, costUnused, info, healthy, incomplete };
@@ -105,9 +118,9 @@ export default function ResourceTable({
       if (regionFilter !== "ALL" && (r.region || "global") !== regionFilter) return false;
 
       const st = getDisplayedStatus(r);
-      if (statusFilter === "CRITICAL" && st !== "CRITICAL") return false;
-      if (statusFilter === "WARNING" && st !== "WARNING") return false;
-      if (statusFilter === "COST_UNUSED" && !hasCostOrUnusedFinding(r)) return false;
+      if (statusFilter === "CRITICAL" && !hasCriticalFinding(r)) return false;
+      if (statusFilter === "WARNING" && !hasWarningFinding(r)) return false;
+      if (statusFilter === "COST_UNUSED" && !hasPotentialCostWaste(r)) return false;
       if (statusFilter === "INFO" && !hasInfoObservation(r)) return false;
       if (statusFilter === "HEALTHY" && st !== "HEALTHY") return false;
       if (statusFilter === "INCOMPLETE" && st !== "INCOMPLETE") return false;
@@ -228,13 +241,13 @@ export default function ResourceTable({
             onChange={(e) => setStatusFilter(e.target.value)}
             className="bg-slate-900/70 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-teal-500/60 cursor-pointer"
           >
-            <option value="ALL">All Statuses ({statusCounts.all})</option>
-            <option value="CRITICAL">Critical ({statusCounts.critical})</option>
-            <option value="WARNING">Warning ({statusCounts.warning})</option>
-            <option value="COST_UNUSED">Cost / Review ({statusCounts.costUnused})</option>
-            {statusCounts.info > 0 && <option value="INFO">Info Notes ({statusCounts.info})</option>}
-            <option value="HEALTHY">Healthy ({statusCounts.healthy})</option>
-            {statusCounts.incomplete > 0 && <option value="INCOMPLETE">Incomplete ({statusCounts.incomplete})</option>}
+            <option value="ALL">All Resources ({statusCounts.all})</option>
+            <option value="CRITICAL">With Critical Findings ({statusCounts.critical})</option>
+            <option value="WARNING">With Warning Findings ({statusCounts.warning})</option>
+            <option value="COST_UNUSED">With Cost Waste Findings ({statusCounts.costUnused})</option>
+            {statusCounts.info > 0 && <option value="INFO">With Info Notes ({statusCounts.info})</option>}
+            <option value="HEALTHY">Healthy Resources ({statusCounts.healthy})</option>
+            {statusCounts.incomplete > 0 && <option value="INCOMPLETE">Incomplete Resources ({statusCounts.incomplete})</option>}
           </select>
 
           <select

@@ -1,11 +1,12 @@
 import { useRef } from "react";
-import { SERVICE_COVERAGE_MATRIX } from "../utils/constants";
+import { summarizeCoverage } from "../utils/coverageSummary";
 import { useDialogFocus } from "../utils/useDialogFocus";
 
 export default function CoverageModal({
   isOpen,
   onClose,
   coverage = {},
+  coverageSummary = null,
   allResourcesCount = 0,
 }) {
   const dialogRef = useRef(null);
@@ -13,21 +14,24 @@ export default function CoverageModal({
 
   if (!isOpen) return null;
 
-  const isIncomplete = coverage?.status === "INCOMPLETE" || coverage?.is_partial;
-  const failures = coverage?.failures || [];
-  const serviceSummary = coverage?.service_summary || [];
-  const optionalChecks = Array.isArray(coverage?.optional_checks) ? coverage.optional_checks : [];
-  const skippedOptionalChecks = optionalChecks.filter((item) => item?.status === "SKIPPED_OPTIONAL");
-  const regionsScanned = coverage?.regions_scanned || [];
-  const regionsFailed =
-    coverage?.regions_failed ||
-    Array.from(new Set(failures.map((f) => f.region).filter((r) => regionsScanned.includes(r))));
-  const regionsSucceeded =
-    coverage?.regions_succeeded ||
-    regionsScanned.filter((r) => !regionsFailed.includes(r));
-  const servicesCompleteCount = serviceSummary.filter((s) => s.status === "COMPLETE").length;
-  const servicesSkippedCount = serviceSummary.filter((s) => s.status === "SKIPPED_OPTIONAL").length;
-  const servicesAssessedTotal = Math.max(1, (serviceSummary.length || 10) - servicesSkippedCount);
+  const summary = coverageSummary || summarizeCoverage({ coverage }, [], []);
+  const isIncomplete = summary.isIncomplete;
+  const coverageMetadataMissing = summary.coverageMetadataMissing;
+  const coverageMetadataInconsistent = summary.coverageMetadataInconsistent;
+  const metadataIssues = summary.metadataIssues || [];
+  const failures = summary.failures;
+  const serviceRows = summary.serviceRows;
+  const skippedOptionalChecks = summary.skippedOptionalChecks;
+  const regionsScanned = summary.regionsScanned;
+  const regionsFailed = summary.regionsFailed;
+  const regionsSucceeded = summary.regionsSucceeded;
+  const servicesCompleteCount = summary.servicesCompleteCount;
+  const servicesTargetCount = summary.servicesTargetCount;
+  const servicesHaveGaps =
+    coverageMetadataMissing ||
+    coverageMetadataInconsistent ||
+    summary.servicesFailedCount > 0 ||
+    summary.servicesUnknownCount > 0;
 
   return (
     <div
@@ -53,7 +57,7 @@ export default function CoverageModal({
                   ? "bg-orange-500/15 text-orange-300 border-orange-500/30"
                   : "bg-emerald-500/15 text-emerald-400 border-emerald-500/30"
               }`}>
-                {isIncomplete ? "INCOMPLETE" : "COMPLETE"}
+                {summary.coverageStatusLabel}
               </span>
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
@@ -81,13 +85,13 @@ export default function CoverageModal({
             <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 text-center">
               <p className="text-[10px] uppercase font-semibold text-slate-400">Regions Completed</p>
               <p className="text-sm font-bold text-slate-100 mt-0.5">
-                {regionsSucceeded.length} / {regionsScanned.length}
+                {regionsScanned.length > 0 ? `${regionsSucceeded.length} / ${regionsScanned.length}` : "Unknown"}
               </p>
             </div>
             <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 text-center">
               <p className="text-[10px] uppercase font-semibold text-slate-400">Services Complete</p>
-              <p className="text-sm font-bold text-teal-400 mt-0.5">
-                {serviceSummary.length > 0 ? `${servicesCompleteCount} / ${servicesAssessedTotal}` : "10 / 10"}
+              <p className={`text-sm font-bold mt-0.5 ${servicesHaveGaps ? "text-orange-300" : "text-teal-400"}`}>
+                {coverageMetadataMissing ? "Unknown" : `${servicesCompleteCount} / ${servicesTargetCount}`}
               </p>
             </div>
             <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 text-center">
@@ -165,31 +169,55 @@ export default function CoverageModal({
             </div>
           )}
 
+          {/* Explicit Notice When Coverage Metadata Is Missing or Inconsistent */}
+          {(coverageMetadataMissing || coverageMetadataInconsistent) && (
+            <div className="rounded-lg bg-orange-950/25 border border-orange-500/35 p-3 space-y-1.5 text-[11px] text-orange-200">
+              <p className="font-semibold text-orange-300">
+                {coverageMetadataMissing
+                  ? "Coverage metadata missing — services cannot be assumed complete"
+                  : "Service coverage metadata incomplete or inconsistent — health score withheld"}
+              </p>
+              <p className="text-orange-200/85 leading-relaxed">
+                {coverageMetadataMissing ? (
+                  <>
+                    This report does not include per-service coverage metadata (<code>coverage.service_summary</code>).
+                    Services below are marked <code>UNKNOWN</code> and the numeric health score is withheld. Re-run{" "}
+                    <code>aws-clarity scan</code> with the current CLI to generate full coverage telemetry.
+                  </>
+                ) : (
+                  <>
+                    The imported report&apos;s <code>coverage.service_summary</code> does not cleanly match AWS Clarity&apos;s{" "}
+                    {summary.servicesSupportedTotal} supported services. Affected services are marked{" "}
+                    <code>UNKNOWN</code> and overall coverage cannot be treated as complete:
+                  </>
+                )}
+              </p>
+              {coverageMetadataInconsistent && metadataIssues.length > 0 && (
+                <ul className="list-disc pl-4 space-y-0.5 text-orange-200/90">
+                  {metadataIssues.map((issue, idx) => (
+                    <li key={idx}>{issue}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
           {/* 10-Service Resource Coverage Matrix */}
           <div>
             <h4 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
               10-Service Resource Coverage Matrix
             </h4>
             <div className="rounded-lg bg-slate-950 border border-slate-800 divide-y divide-slate-800/60 overflow-hidden">
-              {(serviceSummary.length > 0
-                ? serviceSummary
-                : SERVICE_COVERAGE_MATRIX.map((m) => ({
-                    service: m.service,
-                    scope: m.scope,
-                    status: "COMPLETE",
-                    resource_count: 0,
-                    failure_count: 0,
-                    resource_types: m.resources.map((label) => ({ label })),
-                  }))
-              ).map((svc) => {
+              {serviceRows.map((svc) => {
                 const ok = svc.status === "COMPLETE";
                 const skipped = svc.status === "SKIPPED_OPTIONAL";
+                const unknown = svc.status === "UNKNOWN";
                 return (
                   <div key={svc.service} className="p-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-[11px]">
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
                         <span className={ok ? "text-emerald-400 font-bold" : skipped ? "text-sky-300 font-bold" : "text-orange-400 font-bold"}>
-                          {ok ? "✓" : skipped ? "○" : "⚠"}
+                          {ok ? "✓" : skipped ? "○" : unknown ? "?" : "⚠"}
                         </span>
                         <span className="font-semibold text-slate-200">{svc.service}</span>
                         <span className="text-[10px] text-slate-400">({svc.scope})</span>
@@ -197,9 +225,16 @@ export default function CoverageModal({
                       <p className="text-[10px] text-slate-400 mt-0.5 pl-5">
                         Resource types: {(svc.resource_types || []).map((rt) => rt.label).join(", ")}
                       </p>
+                      {svc.metadata_issue && (
+                        <p className="text-[10px] text-orange-300/90 mt-0.5 pl-5">
+                          {svc.metadata_issue}
+                        </p>
+                      )}
                     </div>
                     <div className="flex items-center gap-2 pl-5 sm:pl-0 shrink-0">
-                      <span className="text-slate-400 font-mono">{skipped ? "skipped" : `${svc.resource_count} found`}</span>
+                      <span className="text-slate-400 font-mono">
+                        {skipped ? "skipped" : unknown ? "unknown" : `${svc.resource_count} found`}
+                      </span>
                       <span className={`text-[10px] px-1.5 py-0.5 rounded font-mono ${
                         ok
                           ? "text-emerald-400 bg-emerald-500/10"

@@ -9,6 +9,8 @@ function App() {
   // Imported customer reports stay strictly in-memory by default (zero server upload,
   // zero automatic persistence to localStorage/sessionStorage).
   const [view, setView] = useState("setup");
+  const [setupInitialStep, setSetupInitialStep] = useState(1);
+  const [setupFocusImport, setSetupFocusImport] = useState(false);
   const [isDemoMode, setIsDemoMode] = useState(false);
   const [scanResults, setScanResults] = useState(null);
   const [previousScanResults, setPreviousScanResults] = useState(null);
@@ -59,6 +61,16 @@ function App() {
 
   const handleExitDemo = () => {
     setIsDemoMode(false);
+    setSetupInitialStep(1);
+    setSetupFocusImport(false);
+    setView("setup");
+  };
+
+  const handleImportFromDemo = () => {
+    setIsDemoMode(false);
+    setImportError("");
+    setSetupInitialStep(3);
+    setSetupFocusImport(true);
     setView("setup");
   };
 
@@ -76,6 +88,8 @@ function App() {
   const handleReturnHome = () => {
     setIsDemoMode(false);
     setImportError("");
+    setSetupInitialStep(1);
+    setSetupFocusImport(false);
     setView("setup");
   };
 
@@ -118,6 +132,8 @@ function App() {
     <>
       {view === "setup" ? (
         <SetupScreen
+          initialStep={setupInitialStep}
+          focusImportOnMount={setupFocusImport}
           onImportReport={handleImportReport}
           onExploreDemo={handleExploreDemo}
           onResumeReport={
@@ -140,6 +156,7 @@ function App() {
           importedFileName={isDemoMode ? "" : importedFileName}
           isDemoMode={isDemoMode}
           onExitDemo={handleExitDemo}
+          onImportFromDemo={handleImportFromDemo}
           onImportNewerReport={handleImportReport}
           onReturnHome={handleReturnHome}
           dataControls={dataControls}

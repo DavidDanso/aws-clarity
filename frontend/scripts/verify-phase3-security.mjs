@@ -226,7 +226,45 @@ assert.throws(
   /No recognized AWS Clarity resource collections/i
 );
 
-// 13. Unexpected status and severity values -> rejected; HEALTHY without COMPLETE assessment -> normalized INCOMPLETE
+// 13b. Explicit schema_version validation (Stage 4B.1 P1-1)
+assert.throws(
+  () => {
+    const noSchema = validBaseReport();
+    delete noSchema.schema_version;
+    parseLocalAssessmentReport(JSON.stringify(noSchema));
+  },
+  /missing report `schema_version`/i,
+  "Missing schema_version must be rejected"
+);
+for (const badVer of ["aws-clarity-report/v2", "aws-clarity-report/v99", "2.0", "unknown"]) {
+  assert.throws(
+    () => parseLocalAssessmentReport(JSON.stringify(validBaseReport({ schema_version: badVer }))),
+    /Unsupported report schema version/i,
+    `Unsupported schema_version '${badVer}' must be rejected`
+  );
+}
+const incompleteValidV1 = parseLocalAssessmentReport(
+  JSON.stringify(
+    validBaseReport({
+      status: "INCOMPLETE",
+      partial: true,
+      coverage: {
+        status: "INCOMPLETE",
+        is_partial: true,
+        services_skipped_optional: ["S3"],
+        regions_scanned: ["us-east-1", "eu-west-1"],
+        regions_failed: ["eu-west-1"],
+        failures: [{ service: "EC2", region: "eu-west-1", reason: "AccessDenied" }],
+        service_summary: [{ service: "EC2", status: "INCOMPLETE", resource_count: 0, failure_count: 1 }],
+      },
+    })
+  )
+);
+assert.equal(incompleteValidV1.schema_version, "aws-clarity-report/v1");
+assert.equal(incompleteValidV1.partial, true);
+assert.equal(incompleteValidV1.coverage.status, "INCOMPLETE");
+
+// 14. Unexpected status and severity values -> rejected; HEALTHY without COMPLETE assessment -> normalized INCOMPLETE
 assert.throws(
   () =>
     parseLocalAssessmentReport(

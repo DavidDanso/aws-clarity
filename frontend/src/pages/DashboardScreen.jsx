@@ -12,6 +12,7 @@ import {
   STATUS_COLOR,
 } from "../utils/constants";
 import { computeScore } from "../utils/securityScore";
+import { summarizeCoverage, validateServiceCoverageMetadata } from "../utils/coverageSummary";
 import { compareScans, getStableResourceId } from "../utils/scanComparison";
 import { SECURITY_CHECKS, evaluateCheckStatus } from "../utils/securityChecksCatalog";
 import {
@@ -85,6 +86,7 @@ export default function DashboardScreen({
   importedFileName = "",
   isDemoMode = false,
   onExitDemo,
+  onImportFromDemo = null,
   onImportNewerReport,
   onReturnHome,
   dataControls = null,
@@ -108,23 +110,15 @@ export default function DashboardScreen({
   useDialogFocus(exportModalOpen, () => setExportModalOpen(false), exportDialogRef);
 
   const coverage = useMemo(() => scanResults?.coverage || {}, [scanResults]);
-  const coverageFailures = useMemo(() => coverage?.failures || [], [coverage]);
-  const skippedOptionalServices = useMemo(
-    () =>
-      Array.isArray(coverage?.services_skipped_optional)
-        ? coverage.services_skipped_optional
-        : (coverage?.service_summary || [])
-            .filter((s) => s.status === "SKIPPED_OPTIONAL")
-            .map((s) => s.service),
+  const coverageFailures = useMemo(
+    () => (Array.isArray(coverage?.failures) ? coverage.failures.filter((f) => f && typeof f === "object" && !Array.isArray(f)) : []),
     [coverage]
   );
-  const isIncompleteScan =
-    coverage?.status === "INCOMPLETE" ||
-    scanResults?.partial === true ||
-    coverageFailures.length > 0;
-  const regionsScanned = coverage?.regions_scanned || scanResults?.regions || [];
-  const regionsFailed = coverage?.regions_failed || [];
-  const regionsSucceededCount = Math.max(0, regionsScanned.length - regionsFailed.length);
+  const serviceCoverageValidation = useMemo(
+    () => validateServiceCoverageMetadata(coverage),
+    [coverage]
+  );
+  const skippedOptionalServices = serviceCoverageValidation.validSkippedOptionalServices;
   const accountAdvisories = useMemo(() => scanResults?.account_advisories || [], [scanResults]);
 
   const handleDiffFileSelected = async (e) => {
@@ -169,10 +163,44 @@ export default function DashboardScreen({
     return RESOURCE_COLLECTION_KEYS.flatMap((key) => scanResults.resources[key] || []);
   }, [scanResults]);
 
+  const activeCatalog = useMemo(() => {
+    const rulesCatalog = scanResults?.coverage?.rules_catalog;
+    if (Array.isArray(rulesCatalog) && rulesCatalog.length > 0) {
+      return rulesCatalog;
+    }
+    return SECURITY_CHECKS;
+  }, [scanResults]);
+
+  const evaluatedChecks = useMemo(
+    () =>
+      activeCatalog.map((check) => ({
+        ...check,
+        eval: evaluateCheckStatus(
+          check,
+          allResources,
+          skippedOptionalServices,
+          coverageFailures,
+          coverage?.scanner_statuses || []
+        ),
+      })),
+    [activeCatalog, allResources, skippedOptionalServices, coverageFailures, coverage]
+  );
+
+  const coverageSummary = useMemo(
+    () => summarizeCoverage(scanResults, evaluatedChecks, allResources),
+    [scanResults, evaluatedChecks, allResources]
+  );
+
+  const isIncompleteScan = coverageSummary.isIncomplete;
+  const regionsScanned = coverageSummary.regionsScanned;
+  const regionsFailed = coverageSummary.regionsFailed;
+  const regionsSucceededCount = coverageSummary.regionsSucceeded.length;
+
   const previousScanIncomplete =
+    validateServiceCoverageMetadata(previousScanResults?.coverage).coverageMetadataInvalid ||
     previousScanResults?.coverage?.status === "INCOMPLETE" ||
     previousScanResults?.partial === true ||
-    (previousScanResults?.coverage?.failures || []).length > 0;
+    (Array.isArray(previousScanResults?.coverage?.failures) ? previousScanResults.coverage.failures.length : 0) > 0;
 
   const comparison = useMemo(
     () =>
@@ -195,29 +223,6 @@ export default function DashboardScreen({
   const scoreData = useMemo(
     () => computeScore(allResources, isIncompleteScan, accountAdvisories),
     [allResources, isIncompleteScan, accountAdvisories]
-  );
-
-  const activeCatalog = useMemo(() => {
-    const rulesCatalog = scanResults?.coverage?.rules_catalog;
-    if (Array.isArray(rulesCatalog) && rulesCatalog.length > 0) {
-      return rulesCatalog;
-    }
-    return SECURITY_CHECKS;
-  }, [scanResults]);
-
-  const evaluatedChecks = useMemo(
-    () =>
-      activeCatalog.map((check) => ({
-        ...check,
-        eval: evaluateCheckStatus(
-          check,
-          allResources,
-          skippedOptionalServices,
-          coverageFailures,
-          coverage?.scanner_statuses || []
-        ),
-      })),
-    [activeCatalog, allResources, skippedOptionalServices, coverageFailures, coverage]
   );
 
   // Up to 4 highest-priority actionable findings (Critical -> Unused/Cost -> Warning)
@@ -310,8 +315,6 @@ export default function DashboardScreen({
     setExportModalOpen(false);
   };
 
-  const assessedServicesCount = 10 - skippedOptionalServices.length;
-
   return (
     <div className="min-h-[100dvh] bg-slate-950 text-white">
       <button
@@ -337,6 +340,7 @@ export default function DashboardScreen({
           importedFileName={importedFileName}
           isDemoMode={isDemoMode}
           onExitDemo={onExitDemo}
+          onImportFromDemo={onImportFromDemo}
           onTriggerImportNewer={() => diffFileInputRef.current?.click()}
           onOpenExport={() => setExportModalOpen(true)}
           canExport={allResources.length > 0}
@@ -452,7 +456,7 @@ export default function DashboardScreen({
                     Account Overview
                   </h1>
                   <span className="text-[11px] text-slate-400">
-                    {isIncompleteScan ? "Coverage: INCOMPLETE" : "Coverage: COMPLETE"}
+                    Coverage: {coverageSummary.coverageStatusLabel}
                     {skippedOptionalServices.length > 0
                       ? ` · ${skippedOptionalServices.join(", ")} skipped (optional)`
                       : ""}
@@ -481,13 +485,22 @@ export default function DashboardScreen({
                       <div className="flex items-center gap-2">
                         <span aria-hidden="true" className="w-2.5 h-2.5 rounded-full bg-orange-400 shrink-0" />
                         <h2 className="text-sm sm:text-base font-bold text-orange-200">
-                          Health score unavailable — assessment incomplete
+                          Health score unavailable —{" "}
+                          {coverageSummary.coverageMetadataMissing
+                            ? "coverage metadata missing"
+                            : coverageSummary.coverageMetadataInconsistent
+                            ? "coverage metadata incomplete or inconsistent"
+                            : "assessment incomplete"}
                         </h2>
                       </div>
                       <p className="text-xs text-slate-300 leading-relaxed">
-                        {regionsFailed.length > 0
+                        {coverageSummary.coverageMetadataMissing
+                          ? "This report is missing per-service coverage metadata, so we withhold the numeric score rather than assuming complete coverage."
+                          : coverageSummary.coverageMetadataInconsistent
+                          ? `This report's service coverage metadata is incomplete or inconsistent (${coverageSummary.metadataIssues.length} issue${coverageSummary.metadataIssues.length === 1 ? "" : "s"}), so we withhold the numeric score rather than assuming complete coverage.`
+                          : regionsFailed.length > 0
                           ? `${regionsFailed.length} region${regionsFailed.length === 1 ? "" : "s"} couldn't be reached (${regionsFailed.join(", ")}), so we withhold the numeric score rather than guessing.`
-                          : `${coverageFailures.length || "Some"} check${coverageFailures.length === 1 ? "" : "s"} couldn't finish, so we withhold the numeric score rather than guessing.`}
+                          : `${coverageFailures.length || coverageSummary.incompleteResourceCount || "Some"} check${(coverageFailures.length || coverageSummary.incompleteResourceCount) === 1 ? "" : "s"} couldn't finish, so we withhold the numeric score rather than guessing.`}
                       </p>
                       <button
                         type="button"
@@ -499,8 +512,8 @@ export default function DashboardScreen({
                     </div>
                   )}
 
-                  {/* Right: 4 Clean Clickable Stat Tiles */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 w-full md:w-auto md:min-w-[400px]">
+                  {/* Right: 4 Clean Clickable Stat Tiles (explicit finding vs resource semantics) */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 w-full md:w-auto md:min-w-[430px]">
                     <button
                       type="button"
                       onClick={() => jumpToInventory("CRITICAL")}
@@ -509,7 +522,11 @@ export default function DashboardScreen({
                       <span className="text-xl sm:text-2xl font-bold tabular-nums text-red-400 block leading-none">
                         {scoreData.critical}
                       </span>
-                      <span className="text-[11px] text-slate-300 mt-1.5 block">Critical</span>
+                      <span className="text-[11px] font-medium text-slate-200 mt-1.5 block">Critical findings</span>
+                      <span className="text-[10px] text-slate-400 mt-0.5 block">
+                        {scoreData.criticalResources} resource{scoreData.criticalResources === 1 ? "" : "s"}
+                        {scoreData.criticalAdvisories > 0 ? ` + ${scoreData.criticalAdvisories} advisory` : ""}
+                      </span>
                     </button>
 
                     <button
@@ -520,7 +537,11 @@ export default function DashboardScreen({
                       <span className="text-xl sm:text-2xl font-bold tabular-nums text-amber-400 block leading-none">
                         {scoreData.warning}
                       </span>
-                      <span className="text-[11px] text-slate-300 mt-1.5 block">Warnings</span>
+                      <span className="text-[11px] font-medium text-slate-200 mt-1.5 block">Warning findings</span>
+                      <span className="text-[10px] text-slate-400 mt-0.5 block">
+                        {scoreData.warningResources} resource{scoreData.warningResources === 1 ? "" : "s"}
+                        {scoreData.warningAdvisories > 0 ? ` + ${scoreData.warningAdvisories} advisory` : ""}
+                      </span>
                     </button>
 
                     <button
@@ -531,7 +552,10 @@ export default function DashboardScreen({
                       <span className="text-xl sm:text-2xl font-bold tabular-nums text-sky-300 block leading-none">
                         {scoreData.potentialCostWaste}
                       </span>
-                      <span className="text-[11px] text-slate-300 mt-1.5 block">Unused / Cost</span>
+                      <span className="text-[11px] font-medium text-slate-200 mt-1.5 block">Cost waste findings</span>
+                      <span className="text-[10px] text-slate-400 mt-0.5 block">
+                        {scoreData.costWasteResources} resource{scoreData.costWasteResources === 1 ? "" : "s"}
+                      </span>
                     </button>
 
                     <button
@@ -542,7 +566,10 @@ export default function DashboardScreen({
                       <span className="text-xl sm:text-2xl font-bold tabular-nums text-emerald-400 block leading-none">
                         {scoreData.healthy}
                       </span>
-                      <span className="text-[11px] text-slate-300 mt-1.5 block">Healthy</span>
+                      <span className="text-[11px] font-medium text-slate-200 mt-1.5 block">Healthy resources</span>
+                      <span className="text-[10px] text-slate-400 mt-0.5 block">
+                        of {scoreData.totalResources} discovered
+                      </span>
                     </button>
                   </div>
                 </div>
@@ -562,8 +589,7 @@ export default function DashboardScreen({
                         }`}
                       />
                       <span>
-                        {allResources.length} resources · {assessedServicesCount}/10 services
-                        {skippedOptionalServices.length > 0 ? ` (${skippedOptionalServices.join(", ")} skipped)` : ""}
+                        {allResources.length} resources · {coverageSummary.serviceSummaryText}
                         {regionsScanned.length > 0 ? ` · ${regionsSucceededCount}/${regionsScanned.length} regions` : ""}
                       </span>
                     </button>
@@ -573,7 +599,7 @@ export default function DashboardScreen({
                       onClick={() => setCatalogModalOpen(true)}
                       className="hover:text-teal-300 transition-colors bg-transparent border-0 p-0 cursor-pointer"
                     >
-                      {activeCatalog.length} rules checked
+                      {coverageSummary.rulesSummaryText}
                     </button>
                     {scoreData.info > 0 && (
                       <>
@@ -926,6 +952,7 @@ export default function DashboardScreen({
         isOpen={coverageModalOpen}
         onClose={() => setCoverageModalOpen(false)}
         coverage={coverage}
+        coverageSummary={coverageSummary}
         allResourcesCount={allResources.length}
       />
 

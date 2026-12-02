@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { maskAccountId } from "../utils/formatters";
 import {
   DEFAULT_ZERO_COST_IAM_ACTIONS,
@@ -219,6 +219,8 @@ function CommandBlock({ label = "", command, copyKey, copiedKey, onCopy, copyAri
 }
 
 export default function SetupScreen({
+  initialStep = 1,
+  focusImportOnMount = false,
   onImportReport,
   onExploreDemo,
   onResumeReport = null,
@@ -235,8 +237,25 @@ export default function SetupScreen({
   const workspaceRef = useRef(null);
   const securityRef = useRef(null);
 
-  // Fresh visits always begin on Step 1; no persisted onboarding state
-  const [activeStep, setActiveStep] = useState(1);
+  // Fresh visits begin on Step 1; navigating from Demo "Import My Report" opens Step 3 directly
+  const resolvedInitialStep = [1, 2, 3].includes(initialStep) ? initialStep : 1;
+  const [activeStep, setActiveStep] = useState(resolvedInitialStep);
+
+  useEffect(() => {
+    if (!focusImportOnMount || resolvedInitialStep !== 3) return;
+    const frameId = requestAnimationFrame(() => {
+      const el = workspaceRef.current;
+      if (el) {
+        const prefersReduced =
+          typeof window !== "undefined" &&
+          window.matchMedia &&
+          window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        el.scrollIntoView({ behavior: prefersReduced ? "auto" : "smooth", block: "start" });
+      }
+      chooseFileBtnRef.current?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frameId);
+  }, [focusImportOnMount, resolvedInitialStep]);
 
   // Navigation & Trust modal
   const [mobileNavOpen, setMobileNavOpen] = useState(false);

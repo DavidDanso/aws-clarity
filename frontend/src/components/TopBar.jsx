@@ -22,6 +22,7 @@ export default function TopBar({
   importedFileName = "",
   isDemoMode = false,
   onExitDemo,
+  onImportFromDemo = null,
   onTriggerImportNewer,
   onOpenExport,
   canExport = false,
@@ -96,7 +97,7 @@ export default function TopBar({
             )}
             <button
               type="button"
-              onClick={onExitDemo}
+              onClick={onImportFromDemo || onExitDemo}
               className="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-teal-500 hover:bg-teal-400 text-slate-950 transition-colors cursor-pointer whitespace-nowrap"
             >
               Import My Report →
