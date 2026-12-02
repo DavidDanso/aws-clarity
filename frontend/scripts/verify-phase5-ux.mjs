@@ -18,6 +18,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { isAccountRootPrincipalArn, validateRoleArn } from "../src/utils/formatters.js";
+import { extractAccountIdFromArn } from "../src/utils/connectionStorage.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const frontendRoot = path.resolve(__dirname, "..");
@@ -162,15 +163,18 @@ assert.ok(
   "TrustModal must include account-root delegation clarification"
 );
 
-// ARN partition validation & account-root principal detection
+// Commercial AWS partition-only ARN validation & account-root principal detection
 for (const okArn of [
   "arn:aws:iam::123456789012:role/AWSClarityLocalReadOnlyRole",
-  "arn:aws-us-gov:iam::123456789012:role/audit/GovAuditRole",
-  "arn:aws-cn:iam::123456789012:role/ChinaAuditRole",
+  "arn:aws:iam::123456789012:role/service-role/team/Audit.Role+1_2=3,4@5-6",
 ]) {
-  assert.equal(validateRoleArn(okArn), true, `Expected valid Role ARN: ${okArn}`);
+  assert.equal(validateRoleArn(okArn), true, `Expected valid commercial Role ARN: ${okArn}`);
+  assert.equal(extractAccountIdFromArn(okArn), "123456789012");
 }
 for (const badArn of [
+  "arn:aws-us-gov:iam::123456789012:role/audit/GovAuditRole",
+  "arn:aws-cn:iam::123456789012:role/ChinaAuditRole",
+  "arn:aws-iso:iam::123456789012:role/IsoRole",
   "arn:aws-fake:iam::123456789012:role/AuditRole",
   "arn:aws:sts::123456789012:role/AuditRole",
   "arn:aws:iam::123456789012:user/Alice",
@@ -180,12 +184,36 @@ for (const badArn of [
   "arn:aws:iam::123456789012:role/Rôle",
   "not-an-arn",
 ]) {
-  assert.equal(validateRoleArn(badArn), false, `Expected invalid Role ARN: ${badArn}`);
+  assert.equal(validateRoleArn(badArn), false, `Expected invalid/unsupported Role ARN: ${badArn}`);
+  assert.equal(extractAccountIdFromArn(badArn), "");
 }
 assert.equal(isAccountRootPrincipalArn("arn:aws:iam::123456789012:root"), true);
-assert.equal(isAccountRootPrincipalArn("arn:aws-us-gov:iam::123456789012:root"), true);
-assert.equal(isAccountRootPrincipalArn("arn:aws-cn:iam::123456789012:root"), true);
+assert.equal(isAccountRootPrincipalArn("arn:aws-us-gov:iam::123456789012:root"), false);
+assert.equal(isAccountRootPrincipalArn("arn:aws-cn:iam::123456789012:root"), false);
 assert.equal(isAccountRootPrincipalArn("arn:aws:iam::123456789012:role/ReadOnly"), false);
 assert.equal(isAccountRootPrincipalArn("arn:aws:iam::123456789012:user/Alice"), false);
+
+// 8. Stage 4B.1 Privacy wording accuracy (no false "AWS access keys" or all "tag values" never-collected claims)
+const trustFlat = trustSrc.replace(/\s+/g, " ");
+assert.ok(
+  !trustFlat.includes("AWS access keys, secret keys"),
+  "TrustModal must not claim IAM Access Key IDs are never accessed"
+);
+assert.ok(
+  trustFlat.includes("AWS secret access keys, session tokens, or IAM passwords") &&
+    trustFlat.includes("iam:ListAccessKeys") &&
+    trustFlat.includes("masked in reports"),
+  "TrustModal must accurately distinguish masked IAM Access Key IDs from secret keys"
+);
+assert.ok(
+  trustFlat.includes("sanitized") && trustFlat.includes("Name"),
+  "TrustModal must accurately disclose sanitized Name tag collection"
+);
+assert.ok(
+  setupFlat.includes("masked IAM Access Key IDs") &&
+    setupFlat.includes("sanitized resource Name tags") &&
+    setupFlat.includes("Commercial AWS partition only"),
+  "SetupScreen must accurately disclose masked Access Key IDs, Name tags, and commercial-AWS-only support"
+);
 
 console.log("All Phase 5 usability, onboarding, accessibility, and documentation static checks passed.");

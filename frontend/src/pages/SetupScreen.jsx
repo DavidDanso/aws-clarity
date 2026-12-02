@@ -150,7 +150,7 @@ const FAQ_ITEMS = [
   {
     question: "What information does the report contain?",
     answer:
-      "The local JSON file contains allowlisted configuration metadata (such as security group ingress rules, IAM MFA and access key age, encryption flags, log retention, trail status, resource IDs/ARNs, and account identifiers) plus deterministic findings and coverage status. It never collects S3 file contents, database rows, Lambda source code or environment variable values, tag values, log events, or AWS secrets.",
+      "The local JSON file contains allowlisted configuration metadata (such as security group ingress rules, IAM MFA status, masked IAM Access Key IDs and key age, encryption flags, log retention, trail status, resource IDs/ARNs, sanitized resource Name tags for display, and account identifiers) plus deterministic findings and coverage status. Non-Name resource tag values are discarded—avoid placing sensitive data in resource Name tags if you do not want it in local reports. AWS Clarity never collects S3 file contents, database rows, Lambda source code or environment variable values, log events, full Access Key IDs, AWS secret access keys, session tokens, or IAM passwords.",
   },
 ];
 
@@ -1318,10 +1318,28 @@ export default function SetupScreen({
                       shells after reviewing scope.
                     </p>
                     <p>
-                      <strong className="text-white">Deliberately never collected:</strong> S3
-                      object lists or contents, RDS/DynamoDB rows, Lambda source code or
-                      environment variable values, resource tag values, free-text descriptions,
-                      CloudWatch log events, or AWS credentials.
+                      <strong className="text-white">Commercial AWS partition only:</strong> AWS
+                      Clarity v1 supports the standard commercial AWS partition (
+                      <code className="text-slate-100">arn:aws:...</code>) across commercial AWS
+                      regions. AWS GovCloud (<code className="text-slate-100">aws-us-gov</code>),
+                      AWS China (<code className="text-slate-100">aws-cn</code>), and isolated
+                      partitions are not supported in this release.
+                    </p>
+                    <p>
+                      <strong className="text-white">
+                        Collected vs. deliberately never collected:
+                      </strong>{" "}
+                      The scanner retains allowlisted configuration metadata, sanitized resource{" "}
+                      <code className="text-slate-100">Name</code> tags for display (avoid placing
+                      sensitive information in <code className="text-slate-100">Name</code> tags),
+                      and masked IAM Access Key IDs (read via{" "}
+                      <code className="text-slate-100">iam:ListAccessKeys</code> solely to evaluate
+                      active key age for <code className="text-slate-100">IAM-010</code>; never
+                      stored in full). It deliberately never collects S3 object lists or contents,
+                      RDS/DynamoDB rows, Lambda source code or environment variable values,
+                      non-<code className="text-slate-100">Name</code> resource tags, free-text
+                      descriptions, CloudWatch log events, AWS secret access keys, session tokens,
+                      or IAM passwords.
                     </p>
                     <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                       <div className="flex items-center gap-2">

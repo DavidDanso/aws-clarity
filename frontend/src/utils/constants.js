@@ -261,7 +261,7 @@ export const PERMISSION_PREVIEW_GROUPS = [
     service: "IAM",
     optional: false,
     costNote: "Free AWS IAM API calls",
-    summary: "Lists roles, users, attached/inline policy documents, MFA device presence, and access key age metadata. Never reads passwords or secret access keys.",
+    summary: "Lists roles, users, attached/inline policy documents, MFA device presence, and access key age (Access Key IDs are masked in reports; never reads secret access keys, session tokens, or IAM passwords).",
     actions: [
       "iam:ListRoles",
       "iam:ListRolePolicies",
