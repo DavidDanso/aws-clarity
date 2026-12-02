@@ -21,6 +21,7 @@ const RELEASE_VERSION = "1.1.0";
 const RELEASE_WHEEL_FILE = `aws_clarity-${RELEASE_VERSION}-py3-none-any.whl`;
 const RELEASE_TAG_URL = `https://github.com/DavidDanso/aws-clarity/releases/tag/v${RELEASE_VERSION}`;
 const REPO_CLONE_URL = "https://github.com/DavidDanso/aws-clarity.git";
+const CANONICAL_WEBSITE_URL = "https://dmydkbmdw1lzr.cloudfront.net";
 
 const DEFAULT_SERVICES = SUPPORTED_SERVICES.filter((svc) => svc !== "S3");
 const TOTAL_RESOURCE_TYPES = SERVICE_COVERAGE_MATRIX.reduce(
@@ -32,8 +33,12 @@ const INSTALL_PLATFORMS = [
   {
     id: "pipx",
     label: "pipx",
-    fullLabel: "pipx (Recommended)",
-    requirement: "Requires Python 3.10+ and pipx. Installs aws-clarity in an isolated environment.",
+    fullLabel: "pipx (Optional)",
+    requirement:
+      "pipx is optional and not pre-installed on most systems. If pipx is unavailable, use the macOS / Linux (venv) or Windows (PowerShell) tab instead.",
+    prereqCmd: "python3 --version\naws --version\naws configure list-profiles",
+    workingDirNote:
+      "Run from the folder where you downloaded the wheel (for example, cd ~/Downloads).",
     releaseWheelCmd: `pipx install ./${RELEASE_WHEEL_FILE}`,
     sourceCmd: `git clone ${REPO_CLONE_URL}\ncd aws-clarity\npipx install .`,
     verifyCmd: "aws-clarity version",
@@ -43,7 +48,10 @@ const INSTALL_PLATFORMS = [
     id: "unix",
     label: "macOS / Linux",
     fullLabel: "macOS / Linux (venv)",
-    requirement: "Requires Python 3.10+ built-in venv — no pipx required.",
+    requirement: "Uses Python 3.10+'s built-in venv — no pipx required.",
+    prereqCmd: "python3 --version\naws --version\naws configure list-profiles",
+    workingDirNote:
+      "Run from the folder where you downloaded the wheel (for example, cd ~/Downloads).",
     releaseWheelCmd: `python3 -m venv ~/.aws-clarity\n~/.aws-clarity/bin/pip install ./${RELEASE_WHEEL_FILE}`,
     sourceCmd: `git clone ${REPO_CLONE_URL}\ncd aws-clarity\npython3 -m venv ~/.aws-clarity\n~/.aws-clarity/bin/pip install .`,
     verifyCmd: "~/.aws-clarity/bin/aws-clarity version",
@@ -53,7 +61,10 @@ const INSTALL_PLATFORMS = [
     id: "windows",
     label: "Windows",
     fullLabel: "Windows (PowerShell)",
-    requirement: "Requires Python 3.10+ built-in venv in PowerShell.",
+    requirement: "Uses Python 3.10+'s built-in venv in PowerShell — no pipx required.",
+    prereqCmd: "py --version\naws --version\naws configure list-profiles",
+    workingDirNote:
+      'Run from the folder where you downloaded the wheel (for example, Set-Location "$HOME\\Downloads").',
     releaseWheelCmd: `py -m venv "$HOME\\.aws-clarity"\n& "$HOME\\.aws-clarity\\Scripts\\pip.exe" install .\\${RELEASE_WHEEL_FILE}`,
     sourceCmd: `git clone ${REPO_CLONE_URL}\ncd aws-clarity\npy -m venv "$HOME\\.aws-clarity"\n& "$HOME\\.aws-clarity\\Scripts\\pip.exe" install .`,
     verifyCmd: `& "$HOME\\.aws-clarity\\Scripts\\aws-clarity.exe" version`,
@@ -236,6 +247,7 @@ export default function SetupScreen({
   const howItWorksRef = useRef(null);
   const workspaceRef = useRef(null);
   const securityRef = useRef(null);
+  const cfnGuideRef = useRef(null);
 
   // Fresh visits begin on Step 1; navigating from Demo "Import My Report" opens Step 3 directly
   const resolvedInitialStep = [1, 2, 3].includes(initialStep) ? initialStep : 1;
@@ -291,6 +303,13 @@ export default function SetupScreen({
 
   const togglePanel = (key) => {
     setOpenPanels((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const openCfnGuide = () => {
+    setOpenPanels((prev) => ({ ...prev, "cfn-guide": true }));
+    requestAnimationFrame(() => {
+      scrollToElement(cfnGuideRef.current);
+    });
   };
 
   const scrollToElement = (el) => {
@@ -814,7 +833,10 @@ export default function SetupScreen({
                     <strong className="text-white">
                       Published release: AWS Clarity CLI v{RELEASE_VERSION}
                     </strong>
-                    <span className="text-slate-400"> · Python 3.10+ required</span>
+                    <span className="text-slate-400">
+                      {" "}
+                      · Python 3.10+ · AWS CLI v2 · Existing AWS profile or SSO session
+                    </span>
                   </div>
                   <a
                     href={RELEASE_TAG_URL}
@@ -824,6 +846,43 @@ export default function SetupScreen({
                   >
                     Download v{RELEASE_VERSION} on GitHub →
                   </a>
+                </div>
+
+                {/* Focused First-Time Prerequisites */}
+                <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 space-y-3 text-sm text-slate-300">
+                  <div className="space-y-1">
+                    <p className="font-semibold text-white">Before you start</p>
+                    <ul className="list-disc pl-5 space-y-1 leading-relaxed">
+                      <li>
+                        <strong className="text-slate-100">Python 3.10+</strong> is required.
+                      </li>
+                      <li>
+                        <strong className="text-slate-100">AWS CLI v2</strong> is required for the
+                        documented AWS CLI profile and IAM Identity Center (
+                        <code className="text-slate-100">aws sso login</code>) workflows.
+                      </li>
+                      <li>
+                        Use an <strong className="text-slate-100">existing authorized AWS CLI profile or IAM Identity Center session</strong>{" "}
+                        — never create permanent AWS access keys for AWS Clarity.
+                      </li>
+                      <li>
+                        <strong className="text-slate-100">
+                          <code className="text-slate-100">pipx</code> is optional
+                        </strong>{" "}
+                        and not universally installed. Built-in Python{" "}
+                        <code className="text-slate-100">venv</code> tabs below work without{" "}
+                        <code className="text-slate-100">pipx</code>.
+                      </li>
+                    </ul>
+                  </div>
+                  <CommandBlock
+                    label={`Check prerequisites (${activePlatform.label})`}
+                    command={activePlatform.prereqCmd}
+                    copyKey={`prereq-${activePlatform.id}`}
+                    copiedKey={copiedKey}
+                    onCopy={handleCopy}
+                    copyAriaLabel={`${activePlatform.fullLabel} prerequisite check commands`}
+                  />
                 </div>
 
                 {/* Platform Selector Tabs (preserves exact existing tablist & keyboard handling) */}
@@ -880,11 +939,11 @@ export default function SetupScreen({
                           >
                             GitHub Release v{RELEASE_VERSION}
                           </a>
-                          , then install locally. {tab.requirement}
+                          . {tab.workingDirNote} {tab.requirement}
                         </p>
 
                         <CommandBlock
-                          label="Install command"
+                          label="Install from downloaded release wheel"
                           command={tab.releaseWheelCmd}
                           copyKey={`wheel-${tab.id}`}
                           copiedKey={copiedKey}
@@ -893,13 +952,20 @@ export default function SetupScreen({
                         />
 
                         <p className="text-sm text-slate-300 leading-relaxed">
-                          After installing, run{" "}
-                          <code className="text-slate-100">{tab.verifyCmd}</code> in your terminal
-                          — it prints{" "}
+                          Verify using this method&apos;s executable path:{" "}
+                          <code className="text-slate-100">{tab.verifyCmd}</code> — it prints{" "}
                           <code className="text-teal-300">
                             aws-clarity {RELEASE_VERSION} (local-first, read-only, zero telemetry)
                           </code>
-                          .
+                          . Next, authenticate your existing AWS profile (for example,{" "}
+                          <code className="text-slate-100">
+                            aws sso login --profile your-profile
+                          </code>{" "}
+                          and{" "}
+                          <code className="text-slate-100">
+                            aws sts get-caller-identity --profile your-profile
+                          </code>
+                          ) before Step 2.
                         </p>
                       </div>
                     );
@@ -1151,19 +1217,147 @@ export default function SetupScreen({
                     >
                       Download default policy JSON
                     </button>
+                    <button
+                      type="button"
+                      onClick={openCfnGuide}
+                      className="text-teal-300 hover:text-teal-200 font-medium underline underline-offset-4 bg-transparent border-0 p-0 cursor-pointer"
+                    >
+                      Guided CloudFormation setup
+                    </button>
                     <a
                       href="https://github.com/DavidDanso/aws-clarity/blob/main/infra/aws-clarity-readonly-role.yaml"
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-teal-300 hover:text-teal-200 font-medium underline underline-offset-4"
+                      className="text-slate-200 hover:text-white font-medium underline underline-offset-4"
                     >
-                      CloudFormation read-only role template
+                      View YAML template
                     </a>
                   </div>
                 </div>
 
-                {/* Expandable Optional S3 & IAM Policy / Region Details */}
+                {/* Expandable Optional S3, Guided CloudFormation & IAM Policy / Region Details */}
                 <div className="border-y border-slate-800/80">
+                  <div ref={cfnGuideRef}>
+                    <InlineDisclosure
+                      title="Guided CloudFormation setup (customer-owned read-only role)"
+                      subtitle="Step-by-step stack deployment, TrustedPrincipalArn for IAM vs. SSO users, and CLI usage"
+                      isOpen={Boolean(openPanels["cfn-guide"])}
+                      onToggle={() => togglePanel("cfn-guide")}
+                    >
+                      <p>
+                        AWS Clarity never deploys resources into your AWS account automatically.
+                        Follow these steps in your own commercial AWS account (
+                        <code className="text-slate-100">arn:aws:...</code>) to deploy the
+                        customer-owned read-only role:
+                      </p>
+                      <ol className="list-decimal pl-5 space-y-2 text-slate-300">
+                        <li>
+                          <strong className="text-slate-100">Download the template:</strong> Save{" "}
+                          <a
+                            href="https://github.com/DavidDanso/aws-clarity/blob/main/infra/aws-clarity-readonly-role.yaml"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-teal-300 hover:text-teal-200 underline underline-offset-2"
+                          >
+                            infra/aws-clarity-readonly-role.yaml
+                          </a>{" "}
+                          to your computer.
+                        </li>
+                        <li>
+                          <strong className="text-slate-100">Open AWS CloudFormation:</strong> In
+                          the AWS Console for your target account, go to{" "}
+                          <strong className="text-slate-100">
+                            CloudFormation → Create stack → With new resources (standard)
+                          </strong>
+                          .
+                        </li>
+                        <li>
+                          <strong className="text-slate-100">Upload the template file:</strong>{" "}
+                          Choose <strong className="text-slate-100">Upload a template file</strong>{" "}
+                          and select <code className="text-slate-100">aws-clarity-readonly-role.yaml</code>.
+                        </li>
+                        <li>
+                          <strong className="text-slate-100">Enter a role name:</strong> Keep the
+                          default <code className="text-slate-100">AWSClarityLocalReadOnlyRole</code>{" "}
+                          (or enter your own) and keep{" "}
+                          <code className="text-slate-100">IncludeS3Checks</code> set to{" "}
+                          <code className="text-slate-100">false</code> unless you plan to opt into
+                          S3 checks.
+                        </li>
+                        <li>
+                          <strong className="text-slate-100">
+                            Provide <code className="text-slate-100">TrustedPrincipalArn</code>:
+                          </strong>{" "}
+                          Enter your exact <strong className="text-slate-100">IAM user ARN</strong>{" "}
+                          (<code className="text-slate-100">arn:aws:iam::123456789012:user/...</code>)
+                          or <strong className="text-slate-100">IAM role ARN</strong> (
+                          <code className="text-slate-100">arn:aws:iam::123456789012:role/...</code>).
+                          <span className="block mt-1 text-slate-200">
+                            <strong>IAM Identity Center (SSO) / assumed-role users:</strong> The STS
+                            assumed-role ARN returned by{" "}
+                            <code className="text-slate-100">aws sts get-caller-identity</code> (for
+                            example,{" "}
+                            <code className="text-slate-100">
+                              arn:aws:sts::123456789012:assumed-role/.../session
+                            </code>
+                            ) is <strong>not</strong> itself the IAM principal ARN to paste into{" "}
+                            <code className="text-slate-100">TrustedPrincipalArn</code>. Do not
+                            manually rewrite the STS ARN — open{" "}
+                            <strong className="text-slate-100">IAM → Roles</strong> in that AWS
+                            account (or run{" "}
+                            <code className="text-slate-100">aws iam list-roles</code>) and copy the
+                            underlying IAM Role ARN directly from IAM.
+                          </span>
+                          <span className="block mt-1 text-amber-200">
+                            <strong>Account-root warning:</strong> An account-root ARN (
+                            <code className="text-slate-100">arn:aws:iam::123456789012:root</code>)
+                            delegates trust to the <strong>entire AWS account</strong> — not only
+                            the root user.
+                          </span>
+                        </li>
+                        <li>
+                          <strong className="text-slate-100">
+                            Review optional <code className="text-slate-100">ExternalId</code>:
+                          </strong>{" "}
+                          Leave blank unless your target role&apos;s trust policy requires{" "}
+                          <code className="text-slate-100">sts:ExternalId</code> (optional; not a
+                          password or secret).
+                        </li>
+                        <li>
+                          <strong className="text-slate-100">
+                            Review permissions and create stack:
+                          </strong>{" "}
+                          Confirm the stack grants only the {DEFAULT_ZERO_COST_IAM_ACTIONS.length}{" "}
+                          default read-only actions (or +
+                          {OPTIONAL_S3_IAM_ACTIONS.length} optional S3 metadata actions), acknowledge
+                          IAM resource creation, and create the stack.
+                        </li>
+                        <li>
+                          <strong className="text-slate-100">Copy the resulting IAM role ARN:</strong>{" "}
+                          When the stack reaches <code className="text-slate-100">CREATE_COMPLETE</code>
+                          , open the <strong className="text-slate-100">Outputs</strong> tab and copy{" "}
+                          <code className="text-slate-100">ReadOnlyRoleArn</code>.
+                        </li>
+                        <li>
+                          <strong className="text-slate-100">Use the role ARN with the CLI:</strong>{" "}
+                          For roles without an MFA trust requirement, run{" "}
+                          <code className="text-slate-100">
+                            {activePlatform.cliPrefix} scan --profile your-profile --role-arn &lt;ReadOnlyRoleArn&gt; --output aws-clarity-report.json
+                          </code>
+                          . If your role trust policy requires MFA, configure an AWS CLI
+                          shared-config role profile with{" "}
+                          <code className="text-slate-100">mfa_serial</code> in{" "}
+                          <code className="text-slate-100">~/.aws/config</code> and run{" "}
+                          <code className="text-slate-100">
+                            {activePlatform.cliPrefix} scan --profile &lt;mfa-role-profile&gt;
+                          </code>{" "}
+                          rather than combining MFA with{" "}
+                          <code className="text-slate-100">--role-arn</code>.
+                        </li>
+                      </ol>
+                    </InlineDisclosure>
+                  </div>
+
                   <InlineDisclosure
                     title="Optional S3 checks (off by default)"
                     subtitle="Expands scope to S3 bucket configuration; requires explicit consent and may incur S3 request fees"
@@ -1770,12 +1964,21 @@ export default function SetupScreen({
             </span>
             <span aria-hidden="true">·</span>
             <a
+              href={CANONICAL_WEBSITE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-slate-200 hover:text-teal-300 transition-colors font-medium"
+            >
+              Production Site (CloudFront)
+            </a>
+            <span aria-hidden="true">·</span>
+            <a
               href="https://github.com/DavidDanso/aws-clarity"
               target="_blank"
               rel="noopener noreferrer"
               className="text-slate-200 hover:text-teal-300 transition-colors font-medium"
             >
-              MIT License
+              GitHub Source (MIT License)
             </a>
           </div>
 

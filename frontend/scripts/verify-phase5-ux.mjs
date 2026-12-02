@@ -216,4 +216,104 @@ assert.ok(
   "SetupScreen must accurately disclose masked Access Key IDs, Name tags, and commercial-AWS-only support"
 );
 
+// 9. Stage 4B.2 PR #7: Onboarding prerequisites, optional pipx + venv alternatives,
+//    guided CloudFormation setup (IAM vs STS assumed-role ARN), canonical CloudFront URL,
+//    and no nonexistent v1.1.1 release claims.
+const costDoc = fs.readFileSync(path.join(repoRoot, "docs", "COST_TRANSPARENCY.md"), "utf8");
+const costFlat = costDoc.replace(/\s+/g, " ");
+const readmeFlat = readme.replace(/\s+/g, " ");
+const gettingStartedFlat = gettingStartedDoc.replace(/\s+/g, " ");
+
+// 9a. AWS CLI v2 prerequisite, verification commands, and no permanent access keys
+assert.ok(
+  setupFlat.includes("AWS CLI v2") &&
+    setupFlat.includes("Python 3.10+") &&
+    setupFlat.includes("never create permanent AWS access keys"),
+  "SetupScreen must display Python 3.10+, AWS CLI v2, and no-permanent-access-keys prerequisites"
+);
+for (const cmd of ["python3 --version", "py --version", "aws --version", "aws configure list-profiles"]) {
+  assert.ok(
+    setupSrc.includes(cmd),
+    `SetupScreen must include prerequisite verification command: ${cmd}`
+  );
+  assert.ok(
+    gettingStartedDoc.includes(cmd),
+    `docs/GETTING_STARTED.md must include prerequisite verification command: ${cmd}`
+  );
+}
+
+// 9b. pipx is optional; venv alternatives for macOS/Linux and Windows PowerShell remain available with exact executable paths
+assert.ok(
+  !setupFlat.includes("pipx (Recommended)") &&
+    setupFlat.includes("pipx is optional") &&
+    setupFlat.includes("macOS / Linux (venv)") &&
+    setupFlat.includes("Windows (PowerShell)") &&
+    setupSrc.includes("~/.aws-clarity/bin/aws-clarity version") &&
+    setupSrc.includes("aws-clarity.exe"),
+  "SetupScreen must present pipx as optional and keep macOS/Linux and Windows PowerShell venv routes with exact executable paths"
+);
+assert.ok(
+  !gettingStartedFlat.includes("pipx (Recommended)") &&
+    gettingStartedFlat.includes("`pipx` is optional") &&
+    gettingStartedDoc.includes("~/.aws-clarity/bin/aws-clarity version") &&
+    gettingStartedDoc.includes("aws-clarity.exe"),
+  "docs/GETTING_STARTED.md must present pipx as optional and show exact per-method executable paths"
+);
+
+// 9c. Guided CloudFormation setup & IAM vs STS assumed-role ARN distinction
+for (const [label, flat] of [
+  ["SetupScreen.jsx", setupFlat],
+  ["docs/GETTING_STARTED.md", gettingStartedFlat],
+]) {
+  assert.ok(
+    flat.includes("Guided CloudFormation") &&
+      flat.includes("Upload a template file") &&
+      flat.includes("TrustedPrincipalArn") &&
+      flat.includes("ReadOnlyRoleArn"),
+    `${label} must include guided CloudFormation deployment steps`
+  );
+  assert.ok(
+    flat.includes("aws sts get-caller-identity") &&
+      flat.includes("assumed-role") &&
+      flat.includes("not") &&
+      flat.includes("aws iam list-roles"),
+    `${label} must distinguish STS assumed-role ARNs from underlying IAM Role ARNs without inventing a conversion rule`
+  );
+}
+
+// 9d. Canonical CloudFront production website documented accurately; GitHub Pages no longer marked recommended canonical host
+const CANONICAL_URL = "https://dmydkbmdw1lzr.cloudfront.net";
+for (const [label, content] of [
+  ["SetupScreen.jsx", setupSrc],
+  ["README.md", readme],
+  ["docs/GETTING_STARTED.md", gettingStartedDoc],
+  ["docs/COST_TRANSPARENCY.md", costDoc],
+]) {
+  assert.ok(
+    content.includes(CANONICAL_URL),
+    `${label} must reference the canonical CloudFront production website (${CANONICAL_URL})`
+  );
+}
+assert.ok(
+  !costFlat.includes("GitHub Pages *(Recommended canonical host)*") &&
+    costFlat.includes("Current canonical production host") &&
+    costFlat.includes("https://aws.amazon.com/cloudfront/pricing/") &&
+    costFlat.includes("https://aws.amazon.com/s3/pricing/") &&
+    costFlat.includes("**not** guaranteed to remain permanently"),
+  "docs/COST_TRANSPARENCY.md must mark CloudFront + S3 as canonical host, cite official pricing sources, and avoid permanent-$0 claims"
+);
+
+// 9e. Do not advertise unpublished v1.1.1 release
+for (const [label, content] of [
+  ["SetupScreen.jsx", setupSrc],
+  ["README.md", readme],
+  ["docs/GETTING_STARTED.md", gettingStartedDoc],
+  ["docs/COST_TRANSPARENCY.md", costDoc],
+]) {
+  assert.ok(
+    !content.includes("1.1.1"),
+    `${label} must not advertise unpublished version 1.1.1 in Stage 4B.2`
+  );
+}
+
 console.log("All Phase 5 usability, onboarding, accessibility, and documentation static checks passed.");
