@@ -253,7 +253,7 @@ def create_local_session(
         return base_session
 
     validated_arn = validate_role_arn(role_arn)
-    raw_sts = base_session.client("sts", region_name=region_name, config=SCAN_BOTO_CONFIG)
+    raw_sts = base_session.client("sts", region_name=region_name, config=LOCAL_BOTO_CONFIG)
     sts = wrap_client_with_guard(raw_sts, "sts", include_s3=False, allow_assume_role=True)
     assume_kwargs = {
         "RoleArn": validated_arn,
@@ -265,13 +265,44 @@ def create_local_session(
 
     try:
         resp = sts.assume_role(**assume_kwargs)
+    except NoCredentialsError as exc:
+        raise AssumeRoleError(
+            f"Could not assume role '{mask_caller_arn(validated_arn)}' because no active AWS credentials were found.\n"
+            "  Why: Your source AWS CLI profile or environment credentials are missing or not logged in.\n"
+            "  Next: Authenticate your source profile first (for example, `aws sso login --profile <name>` or verify `aws sts get-caller-identity`) and retry."
+        ) from exc
+    except TokenRetrievalError as exc:
+        raise AssumeRoleError(
+            f"Could not assume role '{mask_caller_arn(validated_arn)}' because your AWS SSO / IAM Identity Center token expired.\n"
+            "  Why: Short-lived SSO sessions expire periodically and must be refreshed before assuming a target role.\n"
+            "  Next: Run `aws sso login --profile <name>`, confirm `aws sts get-caller-identity`, and retry."
+        ) from exc
     except ClientError as exc:
         code = exc.response.get("Error", {}).get("Code", "AccessDenied")
+        raw_msg = str(exc.response.get("Error", {}).get("Message") or "")
+        mentions_mfa = any(tok in raw_msg.lower() for tok in ("mfa", "multifactorauth"))
+        is_expired = code in {"ExpiredToken", "ExpiredTokenException", "InvalidClientTokenId", "SignatureDoesNotMatch"}
+        if is_expired:
+            raise AssumeRoleError(
+                f"Could not assume role '{mask_caller_arn(validated_arn)}' ({code}).\n"
+                "  Why: Your active AWS CLI profile credentials are expired or invalid.\n"
+                "  Next: Refresh your session (for example, `aws sso login --profile <name>`), verify with `aws sts get-caller-identity`, and retry."
+            ) from exc
+
+        mfa_note = (
+            "The target role's trust policy appears to require MFA, and the custom `--role-arn` flow does not supply MFA SerialNumber/TokenCode. "
+            if mentions_mfa
+            else ""
+        )
         raise AssumeRoleError(
             f"Could not assume role '{mask_caller_arn(validated_arn)}' ({code}).\n"
-            "  Why: Your active AWS identity may lack sts:AssumeRole permission, the role trust policy may not allow it, "
-            "or a required External ID may be missing.\n"
-            "  Next: Verify the role ARN, trust policy (see infra/aws-clarity-readonly-role.yaml), and `--external-id` if configured."
+            f"  Why: {mfa_note}Common causes include: (1) missing `sts:AssumeRole` permission on your active identity, "
+            "(2) an incorrect role trust policy (`TrustedPrincipalArn`), (3) a missing or mismatched `ExternalId`, "
+            "(4) a target trust policy requiring MFA (`aws:MultiFactorAuthPresent = true`) — note that `--role-arn` does not pass MFA SerialNumber/TokenCode, "
+            "or (5) expired/invalid AWS profile credentials.\n"
+            "  Next: Verify the role ARN, trust policy (see infra/aws-clarity-readonly-role.yaml), and `--external-id` if required. "
+            "If the target role requires MFA, configure an AWS CLI shared-config role profile in `~/.aws/config` with `source_profile`, `role_arn`, and `mfa_serial` "
+            "(plus `external_id` if required) and run `aws-clarity` with `--profile <mfa-role-profile>` only — do NOT combine an MFA role profile with `--role-arn`."
         ) from exc
 
     creds = resp["Credentials"]
@@ -289,7 +320,7 @@ def verify_identity(session) -> dict:
     if isinstance(session_region, str) and session_region.strip():
         validate_commercial_aws_partition(region_name=session_region)
     try:
-        raw_sts = session.client("sts", region_name="us-east-1", config=SCAN_BOTO_CONFIG)
+        raw_sts = session.client("sts", region_name="us-east-1", config=LOCAL_BOTO_CONFIG)
         sts = wrap_client_with_guard(raw_sts, "sts", include_s3=False)
         ident = sts.get_caller_identity()
         caller_arn = str(ident.get("Arn", ""))
@@ -350,80 +381,704 @@ def _minimize_report_resources_post_eval(resources: dict) -> None:
             raw["inline_policy_count"] = len(inline)
 
 
+# Explicit audit matrix mapping all 10 supported AWS services to their exact IAM actions
+# (27 service-level default actions + 1 STS identity action = 28 default, plus 6 optional S3 = 34 total).
+DOCTOR_SERVICE_ACTION_MATRIX: dict[str, tuple[str, ...]] = {
+    "EC2": (
+        "ec2:DescribeRegions",
+        "ec2:DescribeInstances",
+        "ec2:DescribeAddresses",
+        "ec2:DescribeSecurityGroups",
+    ),
+    "VPC": (
+        "ec2:DescribeVpcs",
+        "ec2:DescribeInternetGateways",
+        "ec2:DescribeNatGateways",
+    ),
+    "S3": (
+        "s3:ListAllMyBuckets",
+        "s3:GetBucketLocation",
+        "s3:GetBucketPolicyStatus",
+        "s3:GetBucketAcl",
+        "s3:GetEncryptionConfiguration",
+        "s3:GetBucketPublicAccessBlock",
+    ),
+    "IAM": (
+        "iam:ListRoles",
+        "iam:ListRolePolicies",
+        "iam:GetRolePolicy",
+        "iam:ListAttachedRolePolicies",
+        "iam:ListUsers",
+        "iam:ListMFADevices",
+        "iam:ListAccessKeys",
+        "iam:ListAttachedUserPolicies",
+        "iam:ListUserPolicies",
+        "iam:GetUserPolicy",
+    ),
+    "Lambda": ("lambda:ListFunctions",),
+    "RDS": ("rds:DescribeDBInstances",),
+    "DynamoDB": (
+        "dynamodb:ListTables",
+        "dynamodb:DescribeTable",
+    ),
+    "EBS": (
+        "ec2:DescribeVolumes",
+        "ec2:DescribeSnapshots",
+    ),
+    "CloudWatch": (
+        "cloudwatch:DescribeAlarms",
+        "logs:DescribeLogGroups",
+    ),
+    "CloudTrail": (
+        "cloudtrail:DescribeTrails",
+        "cloudtrail:GetTrailStatus",
+    ),
+}
+
+_NON_EMPTY_STR = lambda v: isinstance(v, str) and bool(v.strip())  # noqa: E731
+
+
+def _probe_single_action(
+    action: str,
+    probe_fn,
+    *,
+    service: str,
+    resource_dependent: bool = False,
+    benign_error_codes: frozenset[str] = frozenset(),
+) -> tuple[dict, object]:
+    """Execute one bounded, read-only IAM action probe and return `(action_result, response)`."""
+    try:
+        resp = probe_fn()
+        return (
+            {
+                "service": service,
+                "action": action,
+                "status": "PASSED",
+                "resource_dependent": resource_dependent,
+            },
+            resp,
+        )
+    except ClientError as exc:
+        code = exc.response.get("Error", {}).get("Code", "AccessDenied")
+        if code in benign_error_codes:
+            return (
+                {
+                    "service": service,
+                    "action": action,
+                    "status": "PASSED",
+                    "resource_dependent": resource_dependent,
+                    "message": f"Permission verified ({code} confirms access without that optional resource config).",
+                },
+                None,
+            )
+        return (
+            {
+                "service": service,
+                "action": action,
+                "status": "MISSING",
+                "resource_dependent": resource_dependent,
+                "error_code": code,
+                "message": f"Permission check failed ({code}).",
+            },
+            None,
+        )
+    except Exception as exc:
+        return (
+            {
+                "service": service,
+                "action": action,
+                "status": "MISSING",
+                "resource_dependent": resource_dependent,
+                "error_code": type(exc).__name__,
+                "message": redact_credential_strings(str(exc)),
+            },
+            None,
+        )
+
+
+def _not_tested_action(service: str, action: str, reason: str) -> dict:
+    return {
+        "service": service,
+        "action": action,
+        "status": "NOT_TESTED",
+        "resource_dependent": True,
+        "message": reason,
+    }
+
+
+def _skipped_optional_action(service: str, action: str) -> dict:
+    return {
+        "service": service,
+        "action": action,
+        "status": "SKIPPED_OPTIONAL",
+        "resource_dependent": action != "s3:ListAllMyBuckets",
+        "message": (
+            "Skipped by default to avoid potential S3 API request charges. "
+            "Pass --include-s3-checks (and confirm S3 request costs) to probe S3."
+        ),
+    }
+
+
+def _summarize_service_doctor_result(service: str, action_results: list[dict]) -> dict:
+    """Roll up per-action probe results honestly without labeling partial checks as PASSED."""
+    capability = (CORE_PERMISSIONS.get(service) or {}).get("capability", service)
+    required_actions = [item["action"] for item in action_results]
+    passed = [item for item in action_results if item["status"] == "PASSED"]
+    missing = [item for item in action_results if item["status"] == "MISSING"]
+    not_tested = [item for item in action_results if item["status"] == "NOT_TESTED"]
+    skipped = [item for item in action_results if item["status"] == "SKIPPED_OPTIONAL"]
+
+    if skipped and len(skipped) == len(action_results):
+        status = "SKIPPED_OPTIONAL"
+        message = (
+            "Skipped by default to avoid potential S3 API request charges. "
+            "Pass --include-s3-checks (and confirm S3 request costs) to probe S3."
+        )
+    elif missing:
+        status = "MISSING"
+        missing_names = ", ".join(item["action"] for item in missing)
+        first_err = missing[0].get("error_code") or "AccessDenied"
+        extra = (
+            f" ({len(not_tested)} dependent action(s) not tested)"
+            if not_tested
+            else ""
+        )
+        message = f"Missing/failed action(s): {missing_names} ({first_err}){extra}."
+    elif not_tested:
+        status = "NOT_TESTED"
+        untested_names = ", ".join(item["action"] for item in not_tested)
+        message = (
+            f"{len(passed)}/{len(action_results)} required action(s) passed; "
+            f"{len(not_tested)} not tested because no existing resource was available "
+            f"({untested_names}) — verified during scan when matching resources exist."
+        )
+    else:
+        status = "PASSED"
+        message = ""
+
+    entry = {
+        "service": service,
+        "status": status,
+        "required_permission": ", ".join(required_actions),
+        "capability": capability,
+        "actions": action_results,
+        "passed_count": len(passed),
+        "missing_count": len(missing),
+        "not_tested_count": len(not_tested),
+        "skipped_count": len(skipped),
+        "total_actions": len(action_results),
+    }
+    if missing and missing[0].get("error_code"):
+        entry["error_code"] = missing[0]["error_code"]
+    if message:
+        entry["message"] = message
+    return entry
+
+
+def _probe_service_actions(
+    service: str,
+    cached: CachedSession,
+    *,
+    probe_region: str,
+    region_discovery: dict,
+    include_s3_checks: bool,
+) -> list[dict]:
+    """Execute bounded, truthful per-action probes for one service."""
+    if service == "EC2":
+        ec2_client = cached.client("ec2", region_name=probe_region, config=LOCAL_BOTO_CONFIG)
+        if region_discovery.get("status") == "COMPLETE":
+            describe_regions_res = {
+                "service": "EC2",
+                "action": "ec2:DescribeRegions",
+                "status": "PASSED",
+                "resource_dependent": False,
+            }
+        else:
+            describe_regions_res = {
+                "service": "EC2",
+                "action": "ec2:DescribeRegions",
+                "status": "MISSING",
+                "resource_dependent": False,
+                "error_code": "AccessDenied",
+                "message": region_discovery.get("reason", "ec2:DescribeRegions failed."),
+            }
+        res_instances, _ = _probe_single_action(
+            "ec2:DescribeInstances",
+            lambda: ec2_client.describe_instances(MaxResults=5),
+            service="EC2",
+        )
+        res_addresses, _ = _probe_single_action(
+            "ec2:DescribeAddresses",
+            lambda: ec2_client.describe_addresses(),
+            service="EC2",
+        )
+        res_sgs, _ = _probe_single_action(
+            "ec2:DescribeSecurityGroups",
+            lambda: ec2_client.describe_security_groups(MaxResults=5),
+            service="EC2",
+        )
+        return [describe_regions_res, res_instances, res_addresses, res_sgs]
+
+    if service == "VPC":
+        ec2_client = cached.client("ec2", region_name=probe_region, config=LOCAL_BOTO_CONFIG)
+        res_vpcs, _ = _probe_single_action(
+            "ec2:DescribeVpcs",
+            lambda: ec2_client.describe_vpcs(MaxResults=5),
+            service="VPC",
+        )
+        res_igws, _ = _probe_single_action(
+            "ec2:DescribeInternetGateways",
+            lambda: ec2_client.describe_internet_gateways(MaxResults=5),
+            service="VPC",
+        )
+        res_nats, _ = _probe_single_action(
+            "ec2:DescribeNatGateways",
+            lambda: ec2_client.describe_nat_gateways(MaxResults=5),
+            service="VPC",
+        )
+        return [res_vpcs, res_igws, res_nats]
+
+    if service == "EBS":
+        ec2_client = cached.client("ec2", region_name=probe_region, config=LOCAL_BOTO_CONFIG)
+        res_vols, _ = _probe_single_action(
+            "ec2:DescribeVolumes",
+            lambda: ec2_client.describe_volumes(MaxResults=5),
+            service="EBS",
+        )
+        res_snaps, _ = _probe_single_action(
+            "ec2:DescribeSnapshots",
+            lambda: ec2_client.describe_snapshots(OwnerIds=["self"], MaxResults=5),
+            service="EBS",
+        )
+        return [res_vols, res_snaps]
+
+    if service == "Lambda":
+        lam_client = cached.client("lambda", region_name=probe_region, config=LOCAL_BOTO_CONFIG)
+        res_fn, _ = _probe_single_action(
+            "lambda:ListFunctions",
+            lambda: lam_client.list_functions(MaxItems=1),
+            service="Lambda",
+        )
+        return [res_fn]
+
+    if service == "RDS":
+        rds_client = cached.client("rds", region_name=probe_region, config=LOCAL_BOTO_CONFIG)
+        res_db, _ = _probe_single_action(
+            "rds:DescribeDBInstances",
+            lambda: rds_client.describe_db_instances(MaxRecords=20),
+            service="RDS",
+        )
+        return [res_db]
+
+    if service == "DynamoDB":
+        ddb_client = cached.client("dynamodb", region_name=probe_region, config=LOCAL_BOTO_CONFIG)
+        res_list, list_resp = _probe_single_action(
+            "dynamodb:ListTables",
+            lambda: ddb_client.list_tables(Limit=1),
+            service="DynamoDB",
+        )
+        table_name = None
+        if res_list["status"] == "PASSED" and isinstance(list_resp, dict):
+            tables = list_resp.get("TableNames")
+            if isinstance(tables, list) and tables and _NON_EMPTY_STR(tables[0]):
+                table_name = tables[0].strip()
+
+        if table_name:
+            res_desc, _ = _probe_single_action(
+                "dynamodb:DescribeTable",
+                lambda: ddb_client.describe_table(TableName=table_name),
+                service="DynamoDB",
+                resource_dependent=True,
+            )
+        else:
+            reason = (
+                "Cannot test dynamodb:DescribeTable because dynamodb:ListTables failed."
+                if res_list["status"] != "PASSED"
+                else f"No DynamoDB tables found in {probe_region}; cannot test dynamodb:DescribeTable without inventing a table name."
+            )
+            res_desc = _not_tested_action("DynamoDB", "dynamodb:DescribeTable", reason)
+        return [res_list, res_desc]
+
+    if service == "CloudWatch":
+        cw_client = cached.client("cloudwatch", region_name=probe_region, config=LOCAL_BOTO_CONFIG)
+        logs_client = cached.client("logs", region_name=probe_region, config=LOCAL_BOTO_CONFIG)
+        res_alarms, _ = _probe_single_action(
+            "cloudwatch:DescribeAlarms",
+            lambda: cw_client.describe_alarms(MaxRecords=1),
+            service="CloudWatch",
+        )
+        res_logs, _ = _probe_single_action(
+            "logs:DescribeLogGroups",
+            lambda: logs_client.describe_log_groups(limit=1),
+            service="CloudWatch",
+        )
+        return [res_alarms, res_logs]
+
+    if service == "CloudTrail":
+        ct_client = cached.client("cloudtrail", region_name=probe_region, config=LOCAL_BOTO_CONFIG)
+        res_trails, trails_resp = _probe_single_action(
+            "cloudtrail:DescribeTrails",
+            lambda: ct_client.describe_trails(includeShadowTrails=False),
+            service="CloudTrail",
+        )
+        trail_id = None
+        trail_region = probe_region
+        if res_trails["status"] == "PASSED" and isinstance(trails_resp, dict):
+            trails = trails_resp.get("trailList")
+            if isinstance(trails, list):
+                for trail in trails:
+                    if not isinstance(trail, dict):
+                        continue
+                    candidate = trail.get("TrailARN") or trail.get("Name")
+                    if _NON_EMPTY_STR(candidate):
+                        trail_id = candidate.strip()
+                        home_reg = trail.get("HomeRegion")
+                        if _NON_EMPTY_STR(home_reg):
+                            trail_region = home_reg.strip()
+                        break
+
+        if trail_id:
+            status_client = cached.client("cloudtrail", region_name=trail_region, config=LOCAL_BOTO_CONFIG)
+            res_status, _ = _probe_single_action(
+                "cloudtrail:GetTrailStatus",
+                lambda: status_client.get_trail_status(Name=trail_id),
+                service="CloudTrail",
+                resource_dependent=True,
+            )
+        else:
+            reason = (
+                "Cannot test cloudtrail:GetTrailStatus because cloudtrail:DescribeTrails failed."
+                if res_trails["status"] != "PASSED"
+                else f"No CloudTrail trails found in {probe_region}; cannot test cloudtrail:GetTrailStatus without inventing a trail name."
+            )
+            res_status = _not_tested_action("CloudTrail", "cloudtrail:GetTrailStatus", reason)
+        return [res_trails, res_status]
+
+    if service == "IAM":
+        iam_client = cached.client("iam", config=LOCAL_BOTO_CONFIG)
+        res_roles, roles_resp = _probe_single_action(
+            "iam:ListRoles",
+            lambda: iam_client.list_roles(MaxItems=1),
+            service="IAM",
+        )
+        role_name = None
+        if res_roles["status"] == "PASSED" and isinstance(roles_resp, dict):
+            roles = roles_resp.get("Roles")
+            if isinstance(roles, list):
+                for role in roles:
+                    if isinstance(role, dict) and _NON_EMPTY_STR(role.get("RoleName")):
+                        role_name = role["RoleName"].strip()
+                        break
+
+        if role_name:
+            res_role_pols, role_pols_resp = _probe_single_action(
+                "iam:ListRolePolicies",
+                lambda: iam_client.list_role_policies(RoleName=role_name, MaxItems=1),
+                service="IAM",
+                resource_dependent=True,
+            )
+            inline_role_policy = None
+            if res_role_pols["status"] == "PASSED" and isinstance(role_pols_resp, dict):
+                pol_names = role_pols_resp.get("PolicyNames")
+                if isinstance(pol_names, list) and pol_names and _NON_EMPTY_STR(pol_names[0]):
+                    inline_role_policy = pol_names[0].strip()
+
+            if inline_role_policy:
+                res_get_role_pol, _ = _probe_single_action(
+                    "iam:GetRolePolicy",
+                    lambda: iam_client.get_role_policy(RoleName=role_name, PolicyName=inline_role_policy),
+                    service="IAM",
+                    resource_dependent=True,
+                )
+            else:
+                reason = (
+                    "Cannot test iam:GetRolePolicy because iam:ListRolePolicies failed."
+                    if res_role_pols["status"] != "PASSED"
+                    else "Sampled IAM role has no inline policies; cannot test iam:GetRolePolicy without inventing a policy name."
+                )
+                res_get_role_pol = _not_tested_action("IAM", "iam:GetRolePolicy", reason)
+
+            res_att_role_pols, _ = _probe_single_action(
+                "iam:ListAttachedRolePolicies",
+                lambda: iam_client.list_attached_role_policies(RoleName=role_name, MaxItems=1),
+                service="IAM",
+                resource_dependent=True,
+            )
+        else:
+            no_role_reason = (
+                "Cannot test role-dependent IAM actions because iam:ListRoles failed."
+                if res_roles["status"] != "PASSED"
+                else "No IAM roles returned; cannot test role-dependent IAM actions without inventing a role name."
+            )
+            res_role_pols = _not_tested_action("IAM", "iam:ListRolePolicies", no_role_reason)
+            res_get_role_pol = _not_tested_action("IAM", "iam:GetRolePolicy", no_role_reason)
+            res_att_role_pols = _not_tested_action("IAM", "iam:ListAttachedRolePolicies", no_role_reason)
+
+        res_users, users_resp = _probe_single_action(
+            "iam:ListUsers",
+            lambda: iam_client.list_users(MaxItems=1),
+            service="IAM",
+        )
+        user_name = None
+        if res_users["status"] == "PASSED" and isinstance(users_resp, dict):
+            users = users_resp.get("Users")
+            if isinstance(users, list):
+                for user in users:
+                    if isinstance(user, dict) and _NON_EMPTY_STR(user.get("UserName")):
+                        user_name = user["UserName"].strip()
+                        break
+
+        if user_name:
+            res_mfa, _ = _probe_single_action(
+                "iam:ListMFADevices",
+                lambda: iam_client.list_mfa_devices(UserName=user_name, MaxItems=1),
+                service="IAM",
+                resource_dependent=True,
+            )
+            res_keys, _ = _probe_single_action(
+                "iam:ListAccessKeys",
+                lambda: iam_client.list_access_keys(UserName=user_name, MaxItems=1),
+                service="IAM",
+                resource_dependent=True,
+            )
+            res_att_user_pols, _ = _probe_single_action(
+                "iam:ListAttachedUserPolicies",
+                lambda: iam_client.list_attached_user_policies(UserName=user_name, MaxItems=1),
+                service="IAM",
+                resource_dependent=True,
+            )
+            res_user_pols, user_pols_resp = _probe_single_action(
+                "iam:ListUserPolicies",
+                lambda: iam_client.list_user_policies(UserName=user_name, MaxItems=1),
+                service="IAM",
+                resource_dependent=True,
+            )
+            inline_user_policy = None
+            if res_user_pols["status"] == "PASSED" and isinstance(user_pols_resp, dict):
+                upol_names = user_pols_resp.get("PolicyNames")
+                if isinstance(upol_names, list) and upol_names and _NON_EMPTY_STR(upol_names[0]):
+                    inline_user_policy = upol_names[0].strip()
+
+            if inline_user_policy:
+                res_get_user_pol, _ = _probe_single_action(
+                    "iam:GetUserPolicy",
+                    lambda: iam_client.get_user_policy(UserName=user_name, PolicyName=inline_user_policy),
+                    service="IAM",
+                    resource_dependent=True,
+                )
+            else:
+                reason = (
+                    "Cannot test iam:GetUserPolicy because iam:ListUserPolicies failed."
+                    if res_user_pols["status"] != "PASSED"
+                    else "Sampled IAM user has no inline policies; cannot test iam:GetUserPolicy without inventing a policy name."
+                )
+                res_get_user_pol = _not_tested_action("IAM", "iam:GetUserPolicy", reason)
+        else:
+            no_user_reason = (
+                "Cannot test user-dependent IAM actions because iam:ListUsers failed."
+                if res_users["status"] != "PASSED"
+                else "No IAM users found in account; cannot test user-dependent IAM actions without inventing a username."
+            )
+            res_mfa = _not_tested_action("IAM", "iam:ListMFADevices", no_user_reason)
+            res_keys = _not_tested_action("IAM", "iam:ListAccessKeys", no_user_reason)
+            res_att_user_pols = _not_tested_action("IAM", "iam:ListAttachedUserPolicies", no_user_reason)
+            res_user_pols = _not_tested_action("IAM", "iam:ListUserPolicies", no_user_reason)
+            res_get_user_pol = _not_tested_action("IAM", "iam:GetUserPolicy", no_user_reason)
+
+        return [
+            res_roles,
+            res_role_pols,
+            res_get_role_pol,
+            res_att_role_pols,
+            res_users,
+            res_mfa,
+            res_keys,
+            res_att_user_pols,
+            res_user_pols,
+            res_get_user_pol,
+        ]
+
+    if service == "S3":
+        if not include_s3_checks:
+            return [_skipped_optional_action("S3", action) for action in DOCTOR_SERVICE_ACTION_MATRIX["S3"]]
+
+        s3_client = cached.client("s3", config=LOCAL_BOTO_CONFIG)
+        res_list, list_resp = _probe_single_action(
+            "s3:ListAllMyBuckets",
+            lambda: s3_client.list_buckets(),
+            service="S3",
+        )
+        bucket_name = None
+        if res_list["status"] == "PASSED" and isinstance(list_resp, dict):
+            buckets = list_resp.get("Buckets")
+            if isinstance(buckets, list):
+                for bucket in buckets:
+                    if isinstance(bucket, dict) and _NON_EMPTY_STR(bucket.get("Name")):
+                        bucket_name = bucket["Name"].strip()
+                        break
+
+        if bucket_name:
+            res_loc, _ = _probe_single_action(
+                "s3:GetBucketLocation",
+                lambda: s3_client.get_bucket_location(Bucket=bucket_name),
+                service="S3",
+                resource_dependent=True,
+            )
+            res_pol_status, _ = _probe_single_action(
+                "s3:GetBucketPolicyStatus",
+                lambda: s3_client.get_bucket_policy_status(Bucket=bucket_name),
+                service="S3",
+                resource_dependent=True,
+                benign_error_codes=frozenset({"NoSuchBucketPolicy"}),
+            )
+            res_acl, _ = _probe_single_action(
+                "s3:GetBucketAcl",
+                lambda: s3_client.get_bucket_acl(Bucket=bucket_name),
+                service="S3",
+                resource_dependent=True,
+            )
+            res_enc, _ = _probe_single_action(
+                "s3:GetEncryptionConfiguration",
+                lambda: s3_client.get_bucket_encryption(Bucket=bucket_name),
+                service="S3",
+                resource_dependent=True,
+                benign_error_codes=frozenset({"ServerSideEncryptionConfigurationNotFoundError"}),
+            )
+            res_pab, _ = _probe_single_action(
+                "s3:GetBucketPublicAccessBlock",
+                lambda: s3_client.get_public_access_block(Bucket=bucket_name),
+                service="S3",
+                resource_dependent=True,
+                benign_error_codes=frozenset({"NoSuchPublicAccessBlockConfiguration"}),
+            )
+            return [res_list, res_loc, res_pol_status, res_acl, res_enc, res_pab]
+
+        no_bucket_reason = (
+            "Cannot test per-bucket S3 actions because s3:ListAllMyBuckets failed."
+            if res_list["status"] != "PASSED"
+            else "No S3 buckets found in account; cannot test per-bucket S3 metadata actions without inventing a bucket name."
+        )
+        return [
+            res_list,
+            _not_tested_action("S3", "s3:GetBucketLocation", no_bucket_reason),
+            _not_tested_action("S3", "s3:GetBucketPolicyStatus", no_bucket_reason),
+            _not_tested_action("S3", "s3:GetBucketAcl", no_bucket_reason),
+            _not_tested_action("S3", "s3:GetEncryptionConfiguration", no_bucket_reason),
+            _not_tested_action("S3", "s3:GetBucketPublicAccessBlock", no_bucket_reason),
+        ]
+
+    return []
+
+
 def run_doctor(
     session,
     include_s3_checks: bool = False,
+    confirm_s3_request_costs: bool = False,
     allow_root: bool = False,
 ) -> dict:
-    """Verify active AWS identity, enabled regions, and exact read-only permissions."""
+    """Verify active AWS identity, enabled regions, and read-only IAM actions truthfully.
+
+    Probes every safe resource-independent action across the 28 default actions (plus 6
+    optional S3 actions only when `include_s3_checks=True` and `confirm_s3_request_costs=True`).
+    Reuses real resource identifiers discovered by preceding read-only calls to test
+    resource-dependent actions without inventing identifiers; actions that cannot be tested
+    because no suitable resource exists are reported honestly as `NOT_TESTED`.
+    """
+    if include_s3_checks and not confirm_s3_request_costs:
+        raise ValueError(
+            "Explicit consent is required before probing optional S3 permissions "
+            "(pass confirm_s3_request_costs=True or confirm interactively in the CLI)."
+        )
+
     cached = CachedSession(
         session,
-        config=SCAN_BOTO_CONFIG,
+        config=LOCAL_BOTO_CONFIG,
         enforce_api_allowlist=True,
         include_s3=include_s3_checks,
     )
     identity = verify_identity(cached)
     guard_info = enforce_identity_guards(identity, allow_root=allow_root)
     enabled_regions, region_discovery = discover_enabled_regions(cached)
+    probe_region = "us-east-1" if "us-east-1" in enabled_regions else (enabled_regions[0] if enabled_regions else "us-east-1")
 
-    permission_checks = {}
+    sts_action = {
+        "service": "STS",
+        "action": "sts:GetCallerIdentity",
+        "status": "PASSED",
+        "resource_dependent": False,
+    }
 
-    def _probe(name: str, spec: dict) -> tuple[str, dict]:
-        if name == "S3" and not include_s3_checks:
-            return name, {
-                "service": name,
-                "status": "SKIPPED_OPTIONAL",
-                "required_permission": spec["action"],
-                "capability": spec["capability"],
-                "message": "Skipped by default to avoid potential S3 API request charges. Pass --include-s3-checks to probe S3.",
-            }
-        try:
-            spec["test"](cached)
-            return name, {
-                "service": name,
-                "status": "PASSED",
-                "required_permission": spec["action"],
-                "capability": spec["capability"],
-            }
-        except ClientError as exc:
-            code = exc.response.get("Error", {}).get("Code", "AccessDenied")
-            return name, {
-                "service": name,
-                "status": "MISSING",
-                "required_permission": spec["action"],
-                "capability": spec["capability"],
-                "error_code": code,
-                "message": f"Permission check failed ({code}).",
-            }
-        except Exception as exc:
-            return name, {
-                "service": name,
-                "status": "MISSING",
-                "required_permission": spec["action"],
-                "capability": spec["capability"],
-                "error_code": type(exc).__name__,
-                "message": redact_credential_strings(str(exc)),
-            }
-
-    with concurrent.futures.ThreadPoolExecutor(max_workers=len(CORE_PERMISSIONS)) as ex:
-        futs = [ex.submit(_probe, name, spec) for name, spec in CORE_PERMISSIONS.items()]
+    service_action_results: dict[str, list[dict]] = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(DOCTOR_SERVICE_ACTION_MATRIX)) as ex:
+        futs = {
+            ex.submit(
+                _probe_service_actions,
+                svc_name,
+                cached,
+                probe_region=probe_region,
+                region_discovery=region_discovery,
+                include_s3_checks=include_s3_checks,
+            ): svc_name
+            for svc_name in DOCTOR_SERVICE_ACTION_MATRIX
+        }
         for fut in concurrent.futures.as_completed(futs):
-            name, entry = fut.result()
-            permission_checks[name] = entry
+            svc_name = futs[fut]
+            service_action_results[svc_name] = fut.result()
 
-    ordered_checks = {name: permission_checks[name] for name in CORE_PERMISSIONS if name in permission_checks}
-    missing = [name for name, item in ordered_checks.items() if item["status"] == "MISSING"]
+    ordered_checks = {
+        svc_name: _summarize_service_doctor_result(svc_name, service_action_results[svc_name])
+        for svc_name in DOCTOR_SERVICE_ACTION_MATRIX
+    }
+
+    action_by_name: dict[str, dict] = {"sts:GetCallerIdentity": sts_action}
+    for svc_name in DOCTOR_SERVICE_ACTION_MATRIX:
+        for item in service_action_results[svc_name]:
+            action_by_name[item["action"]] = item
+
+    # Order action_checks identically to `api_guard.ALLOWED_AWS_OPERATIONS` for 1:1 audit parity
+    action_checks = [
+        action_by_name[op.iam_action]
+        for op in ALLOWED_AWS_OPERATIONS
+        if op.iam_action in action_by_name
+    ]
+
+    missing_services = [name for name, item in ordered_checks.items() if item["status"] == "MISSING"]
+    untested_services = [name for name, item in ordered_checks.items() if item["status"] == "NOT_TESTED"]
+    missing_actions = [item["action"] for item in action_checks if item["status"] == "MISSING"]
+    untested_actions = [item["action"] for item in action_checks if item["status"] == "NOT_TESTED"]
+    skipped_actions = [item["action"] for item in action_checks if item["status"] == "SKIPPED_OPTIONAL"]
+    passed_actions = [item["action"] for item in action_checks if item["status"] == "PASSED"]
+
+    if missing_actions or region_discovery.get("status") != "COMPLETE":
+        overall_status = "INCOMPLETE"
+    elif untested_actions:
+        overall_status = "OK_WITH_UNTESTED"
+    else:
+        overall_status = "OK"
 
     return {
-        "status": "OK" if not missing and region_discovery.get("status") == "COMPLETE" else "INCOMPLETE",
+        "status": overall_status,
         "account_id": identity["account_id"],
         "caller_arn": identity["caller_arn"],
         "admin_name_heuristic": guard_info["admin_name_heuristic"],
+        "probe_region": probe_region,
         "enabled_regions": enabled_regions,
         "region_discovery": region_discovery,
         "include_s3_checks": include_s3_checks,
         "permission_checks": ordered_checks,
-        "missing_services": missing,
+        "action_checks": action_checks,
+        "missing_services": missing_services,
+        "missing_actions": missing_actions,
+        "untested_services": untested_services,
+        "untested_actions": untested_actions,
+        "skipped_actions": skipped_actions,
+        "summary": {
+            "total_actions": len(action_checks),
+            "passed": len(passed_actions),
+            "missing": len(missing_actions),
+            "not_tested": len(untested_actions),
+            "skipped_optional": len(skipped_actions),
+        },
     }
 
 

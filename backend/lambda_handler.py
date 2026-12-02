@@ -4,11 +4,13 @@ import datetime
 from decimal import Decimal
 import gzip
 import hashlib
+import ipaddress
 import json
 import os
 import re
 import socket
 import time
+from urllib.parse import urlsplit
 import uuid
 import boto3
 from botocore.exceptions import ClientError
@@ -19,6 +21,7 @@ from utils import (
     assume_role,
     build_isolated_session,
     generate_scan_token,
+    redact_credential_strings,
     validate_external_id,
     validate_role_arn,
     verify_scan_token,
@@ -86,11 +89,12 @@ def _get_lambda_client():
     return _lambda_client
 
 
-# Permission probes for all 10 supported AWS services
+# Representative single-operation probes for legacy hosted status reporting;
+# `local_engine.run_doctor()` executes the full action-by-action audit matrix instead.
 CORE_PERMISSIONS = {
     "EC2": {
         "service": "EC2",
-        "action": "ec2:DescribeInstances, ec2:DescribeRegions",
+        "action": "ec2:DescribeInstances",
         "capability": "Enabled-region discovery, EC2 instances, Elastic IPs, and Security Groups",
         "test": lambda session: session.client("ec2", region_name="us-east-1", config=SCAN_BOTO_CONFIG).describe_instances(MaxResults=5),
     },
@@ -108,7 +112,7 @@ CORE_PERMISSIONS = {
     },
     "IAM": {
         "service": "IAM",
-        "action": "iam:ListRoles, iam:ListUsers",
+        "action": "iam:ListRoles",
         "capability": "IAM roles, users, MFA, access keys, policies, and trust relationships",
         "test": lambda session: session.client("iam", config=SCAN_BOTO_CONFIG).list_roles(MaxItems=1),
     },
@@ -126,25 +130,25 @@ CORE_PERMISSIONS = {
     },
     "DynamoDB": {
         "service": "DynamoDB",
-        "action": "dynamodb:ListTables, dynamodb:DescribeTable",
+        "action": "dynamodb:ListTables",
         "capability": "DynamoDB tables, encryption, and empty provisioned capacity detection",
         "test": lambda session: session.client("dynamodb", region_name="us-east-1", config=SCAN_BOTO_CONFIG).list_tables(Limit=1),
     },
     "EBS": {
         "service": "EBS",
-        "action": "ec2:DescribeVolumes, ec2:DescribeSnapshots",
+        "action": "ec2:DescribeVolumes",
         "capability": "EBS volume encryption, unattached volumes, and orphaned snapshots",
         "test": lambda session: session.client("ec2", region_name="us-east-1", config=SCAN_BOTO_CONFIG).describe_volumes(MaxResults=5),
     },
     "CloudWatch": {
         "service": "CloudWatch",
-        "action": "cloudwatch:DescribeAlarms, logs:DescribeLogGroups",
+        "action": "cloudwatch:DescribeAlarms",
         "capability": "CloudWatch alarms and Log Group retention policies",
         "test": lambda session: session.client("cloudwatch", region_name="us-east-1", config=SCAN_BOTO_CONFIG).describe_alarms(MaxRecords=1),
     },
     "CloudTrail": {
         "service": "CloudTrail",
-        "action": "cloudtrail:DescribeTrails, cloudtrail:GetTrailStatus",
+        "action": "cloudtrail:DescribeTrails",
         "capability": "CloudTrail audit logging, multi-region coverage, and log validation",
         "test": lambda session: session.client("cloudtrail", region_name="us-east-1", config=SCAN_BOTO_CONFIG).describe_trails(includeShadowTrails=False),
     },
@@ -294,31 +298,172 @@ def validate_permissions(session) -> dict:
     return {name: results[name] for name in CORE_PERMISSIONS if name in results}
 
 
+def _host_matches_no_proxy(host: str, port: int = 443, no_proxy: str | None = None) -> bool:
+    """Return True if `(host, port)` should bypass proxy per standard NO_PROXY semantics."""
+    raw_no_proxy = no_proxy
+    if raw_no_proxy is None:
+        raw_no_proxy = os.environ.get("NO_PROXY") or os.environ.get("no_proxy") or ""
+    if not raw_no_proxy.strip():
+        return False
+
+    norm_host = host.strip().lower().rstrip(".")
+    host_ip = None
+    try:
+        host_ip = ipaddress.ip_address(norm_host.strip("[]"))
+    except ValueError:
+        host_ip = None
+
+    for raw_entry in raw_no_proxy.split(","):
+        entry = raw_entry.strip().lower()
+        if not entry:
+            continue
+        if entry == "*":
+            return True
+
+        entry_host = entry
+        entry_port: int | None = None
+        if entry.startswith("["):
+            bracket_end = entry.find("]")
+            if bracket_end != -1:
+                entry_host = entry[1:bracket_end]
+                remainder = entry[bracket_end + 1 :]
+                if remainder.startswith(":") and remainder[1:].isdigit():
+                    entry_port = int(remainder[1:])
+        elif entry.count(":") == 1:
+            candidate_host, candidate_port = entry.rsplit(":", 1)
+            if candidate_port.isdigit():
+                entry_host = candidate_host
+                entry_port = int(candidate_port)
+
+        if entry_port is not None and entry_port != port:
+            continue
+
+        if host_ip is not None:
+            try:
+                if "/" in entry_host:
+                    if host_ip in ipaddress.ip_network(entry_host, strict=False):
+                        return True
+                    continue
+                if host_ip == ipaddress.ip_address(entry_host.strip("[]")):
+                    return True
+                continue
+            except ValueError:
+                pass
+
+        clean_entry = entry_host.rstrip(".")
+        if not clean_entry:
+            continue
+        if clean_entry.startswith("."):
+            suffix = clean_entry[1:]
+            if norm_host == suffix or norm_host.endswith("." + suffix):
+                return True
+        else:
+            if norm_host == clean_entry or norm_host.endswith("." + clean_entry):
+                return True
+    return False
+
+
+def _resolve_https_proxy(host: str, port: int = 443) -> tuple[str | None, int | None, str | None]:
+    """Resolve active HTTPS proxy `(proxy_host, proxy_port, scheme)` honoring NO_PROXY.
+
+    Never returns proxy credentials (username/password) so callers cannot log or leak them.
+    """
+    if _host_matches_no_proxy(host, port):
+        return None, None, None
+
+    raw_proxy = (
+        os.environ.get("HTTPS_PROXY")
+        or os.environ.get("https_proxy")
+        or os.environ.get("ALL_PROXY")
+        or os.environ.get("all_proxy")
+        or ""
+    ).strip()
+    if not raw_proxy:
+        return None, None, None
+
+    candidate = raw_proxy if "://" in raw_proxy else f"http://{raw_proxy}"
+    try:
+        parsed = urlsplit(candidate)
+        proxy_host = parsed.hostname
+        if not proxy_host:
+            return None, None, None
+        scheme = (parsed.scheme or "http").lower()
+        default_port = 443 if scheme == "https" else (1080 if scheme.startswith("socks") else 8080)
+        proxy_port = parsed.port or default_port
+        return proxy_host, proxy_port, scheme
+    except ValueError:
+        return None, None, None
+
+
+def _connect_tcp_dual_stack(
+    connect_host: str,
+    connect_port: int,
+    timeout: float,
+    label: str,
+) -> tuple[bool, str | None]:
+    """Dual-stack IPv4/IPv6 TCP connectivity check (`socket.AF_UNSPEC`) with bounded deadline."""
+    deadline = time.monotonic() + max(0.1, float(timeout))
+    try:
+        infos = socket.getaddrinfo(connect_host, connect_port, socket.AF_UNSPEC, socket.SOCK_STREAM)
+    except socket.gaierror as e:
+        return False, f"{label} DNS resolution failed ({redact_credential_strings(str(e))})"
+    except OSError as e:
+        return False, f"{label} unreachable ({redact_credential_strings(str(e))})"
+
+    if not infos:
+        return False, f"Could not resolve {label}"
+
+    last_error: str | None = None
+    timed_out = False
+    total_addrs = len(infos)
+    for idx, (af, socktype, proto, _, sa) in enumerate(infos):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            timed_out = True
+            break
+        addrs_left = total_addrs - idx
+        per_addr_timeout = remaining if addrs_left <= 1 else min(remaining, max(0.25, remaining / addrs_left))
+        sock = None
+        try:
+            sock = socket.socket(af, socktype, proto)
+            sock.settimeout(per_addr_timeout)
+            sock.connect(sa)
+            return True, None
+        except (socket.timeout, TimeoutError):
+            timed_out = True
+            last_error = f"{label} unreachable (connect timed out after {timeout:.1f}s)"
+        except OSError as e:
+            last_error = f"{label} unreachable ({redact_credential_strings(str(e))})"
+        finally:
+            if sock is not None:
+                try:
+                    sock.close()
+                except Exception:
+                    pass
+
+    if timed_out and not last_error:
+        return False, f"{label} unreachable (connect timed out after {timeout:.1f}s)"
+    return False, last_error or f"{label} unreachable"
+
+
 def _probe_region_endpoint(region: str, timeout: float = 1.2) -> tuple[bool, str | None]:
-    """Fast single-attempt TCP probe to detect unreachable/blackholed AWS regions
-    in <=1.2s instead of stalling 14 botocore collectors across multi-IP retries.
+    """Proxy-aware, dual-stack IPv4/IPv6 TCP preflight probe for an AWS regional endpoint.
+
+    - Supports both IPv4 and IPv6 environments via `socket.AF_UNSPEC` (never fails solely
+      because IPv4 is unavailable on an IPv6-only network).
+    - Honors `HTTPS_PROXY`/`https_proxy`/`ALL_PROXY`/`all_proxy` and `NO_PROXY`/`no_proxy`:
+      when a corporate proxy applies to `ec2.<region>.amazonaws.com`, probes the proxy
+      endpoint instead of attempting a direct IPv4 socket that corporate firewalls block.
+    - Never includes proxy credentials in error messages or logs.
     """
     host = f"ec2.{region}.amazonaws.com"
-    sock = None
-    try:
-        infos = socket.getaddrinfo(host, 443, socket.AF_INET, socket.SOCK_STREAM)
-        if not infos:
-            return False, f"Could not resolve {host}"
-        af, socktype, proto, _, sa = infos[0]
-        sock = socket.socket(af, socktype, proto)
-        sock.settimeout(timeout)
-        sock.connect(sa)
-        return True, None
-    except socket.timeout:
-        return False, f"AWS regional endpoint {host} unreachable (connect timed out after {timeout:.1f}s)"
-    except OSError as e:
-        return False, f"AWS regional endpoint {host} unreachable ({e})"
-    finally:
-        if sock is not None:
-            try:
-                sock.close()
-            except Exception:
-                pass
+    port = 443
+    proxy_host, proxy_port, _proxy_scheme = _resolve_https_proxy(host, port)
+    if proxy_host and proxy_port:
+        safe_proxy_label = f"HTTPS proxy {proxy_host}:{proxy_port}"
+        return _connect_tcp_dual_stack(proxy_host, proxy_port, timeout, safe_proxy_label)
+
+    return _connect_tcp_dual_stack(host, port, timeout, f"AWS regional endpoint {host}")
 
 
 def _scanner_status_entry(key: str, region: str, status: str, count: int, reason: str | None = None) -> dict:

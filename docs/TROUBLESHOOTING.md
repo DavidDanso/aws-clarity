@@ -31,36 +31,62 @@ Every common setup, AWS authentication, scanning, and browser import issue—wit
 - **Why:** AWS account root credentials have unrestricted control over your account and billing.
 - **Next:** Switch to a dedicated read-only IAM role or IAM Identity Center permission set (see `docs/IAM_PERMISSIONS.md` and `infra/aws-clarity-readonly-role.yaml`).
 
-## 6. Missing AWS Permissions (`aws-clarity doctor` exits with code 2)
-- **What happened:** One or more services show `[MISS] ... MISSING` or coverage lists `AccessDenied`.
-- **Why:** Your active IAM role or permission set lacks one or more of the 28 default (or 6 optional S3) read-only actions.
-- **Next:** Generate the exact least-privilege policy (`aws-clarity policy --zero-cost-only` or `aws-clarity policy`) and attach it to your dedicated read-only role or permission set.
+## 6. Missing Permissions or Interpreting `aws-clarity doctor` Statuses
+- **What happened:** `aws-clarity doctor` exits with code `2` (`MISSING`), or reports services/actions as `NOT_TESTED` or `SKIPPED_OPTIONAL`.
+- **Why:** `aws-clarity doctor` probes every safe resource-independent read-only action across the 28 default actions (plus the 6 optional S3 actions only when `--include-s3-checks` is passed and S3 request-cost consent is confirmed) and reuses real discovered resource identifiers to test resource-dependent actions without inventing fake resource names. Each action and service reports one of four exact statuses:
+  - **`PASSED`**: Every required read-only action for that service was tested and succeeded.
+  - **`MISSING`**: One or more required actions failed (for example, `AccessDenied` or `UnauthorizedOperation`). `doctor` exits with code `2`.
+  - **`NOT_TESTED`**: Resource-independent actions passed, but one or more resource-dependent actions (such as `dynamodb:DescribeTable` when no tables exist, `cloudtrail:GetTrailStatus` when no trails exist, or `iam:GetRolePolicy` when a sampled role has no inline policies) could not be tested because no suitable resource existed in the probe region. AWS Clarity never labels a partially verified service `PASSED`; those permissions are verified during `aws-clarity scan` if matching resources exist in scanned regions.
+  - **`SKIPPED_OPTIONAL`**: Optional S3 probes are disabled by default to avoid potential AWS S3 API request charges. Pass `--include-s3-checks` and confirm the cost prompt (or `--confirm-s3-request-costs` in non-interactive shells) to probe S3.
+- **Next:** For `MISSING` permissions, generate the exact least-privilege policy (`aws-clarity policy --zero-cost-only` or `aws-clarity policy`) and attach it to your dedicated read-only role or permission set.
 
-## 7. Region Unavailable or Timed Out
-- **What happened:** Coverage shows `INCOMPLETE` and `Failed Regions` lists one or more regions, and the health score displays `"Health score unavailable — assessment incomplete."`
-- **Why:** An opt-in region may be restricted by an SCP, unreachable, or a large account exceeded the 90-second default scan budget.
-- **Next:** Open **Coverage** in the dashboard to inspect the exact failing service/region, or scope the scan to specific active regions:
-  ```bash
-  aws-clarity scan --profile my-profile --regions us-east-1,eu-west-1 --output aws-clarity-report.json
-  ```
+## 7. Role Assumption (`--role-arn`) Fails or Target Role Requires MFA
+- **What happened:** `Could not assume role 'arn:aws:iam::********XXXX:role/...' (AccessDenied)` (or `ExpiredToken`).
+- **Why:** Common causes are: (1) your active AWS identity lacks `sts:AssumeRole` permission, (2) the target role's trust policy (`TrustedPrincipalArn`) does not trust your IAM user or underlying IAM role ARN, (3) a required `sts:ExternalId` is missing or mismatched, (4) your source AWS CLI profile credentials expired, or (5) the target role's trust policy requires MFA (`aws:MultiFactorAuthPresent = true`). The custom `--role-arn` CLI flow does **not** supply MFA `SerialNumber`/`TokenCode`.
+- **Next:**
+  - Verify your source session first (`aws sts get-caller-identity --profile my-profile`, or refresh with `aws sso login --profile my-profile`).
+  - Verify `TrustedPrincipalArn` and `--external-id` match the target role's trust policy.
+  - **If the target role requires MFA:** Do **not** combine an MFA role profile with `--role-arn`. Instead, configure an AWS CLI shared-config role profile in `~/.aws/config`:
+    ```ini
+    [profile my-mfa-readonly-role]
+    role_arn = arn:aws:iam::123456789012:role/AWSClarityLocalReadOnlyRole
+    source_profile = my-aws-profile
+    mfa_serial = arn:aws:iam::123456789012:mfa/my-device
+    duration_seconds = 3600
+    ```
+    (Add `external_id = ...` in `~/.aws/config` only if the trust policy also requires `sts:ExternalId`.) Then run `aws-clarity doctor --profile my-mfa-readonly-role` or `aws-clarity scan --profile my-mfa-readonly-role --output aws-clarity-report.json`. The AWS SDK prompts for your MFA code via masked input without passing MFA codes through CLI flags.
 
-## 8. Account Shows 0 Discovered Resources
+## 8. Corporate HTTPS Proxy, IPv4/IPv6 Connectivity, and Region Timeouts
+- **What happened:** Coverage shows `INCOMPLETE`, `Failed Regions` lists one or more regions, or the CLI reports an unreachable AWS regional endpoint or HTTPS proxy error.
+- **Why:**
+  - **Corporate HTTPS proxies:** AWS Clarity's regional preflight probe honors `HTTPS_PROXY` / `https_proxy` (and `ALL_PROXY` / `all_proxy`) as well as `NO_PROXY` / `no_proxy` (exact hosts, `.domain` suffixes, optional `:port`, IP/CIDR, and `*`). When an HTTPS proxy applies, AWS Clarity probes proxy reachability instead of failing because a corporate firewall blocks direct outbound port 443 sockets, and always redacts embedded proxy credentials (`user:pass@`) from error messages. If your corporate proxy performs TLS inspection with a custom CA, botocore also needs `AWS_CA_BUNDLE=/path/to/corp-ca.pem`.
+  - **IPv4 / IPv6 environments:** The regional probe uses dual-stack address resolution (`AF_UNSPEC`) across both IPv4 and IPv6 addresses within a bounded timeout, so IPv6-only networks are not falsely marked unreachable when IPv4 is unavailable.
+  - **Transient throttling, connection resets, and retries:** Both `LOCAL_BOTO_CONFIG` and `SCAN_BOTO_CONFIG` use botocore `standard` retry mode with `max_attempts=2` (1 initial request plus at most 1 retry). Botocore automatically retries transient throttling (`Throttling`, `RequestLimitExceeded`, `TooManyRequestsException`), HTTP 5xx service errors, and transient connection resets, while **never** retrying persistent permission errors (`AccessDenied`, `UnauthorizedOperation`). This balances resilience against the 90-second default scan budget without multiplying concurrent API traffic.
+  - **SCP / opt-in region restrictions or large accounts:** An opt-in region may be restricted by an SCP, unreachable, or a large account may exceed the 90-second default scan budget.
+- **Next:**
+  - Verify your proxy and CA environment variables (`HTTPS_PROXY`, `NO_PROXY`, `AWS_CA_BUNDLE`) work with `aws sts get-caller-identity --profile my-profile`.
+  - Open **Coverage** in the dashboard to inspect the exact failing service/region, or scope the scan to specific active regions:
+    ```bash
+    aws-clarity scan --profile my-profile --regions us-east-1,eu-west-1 --output aws-clarity-report.json
+    ```
+
+## 9. Account Shows 0 Discovered Resources
 - **What happened:** The dashboard reports 0 resources.
 - **Why:** Either the scanned regions genuinely contain no resources across the 9 default services (or S3 was skipped as optional), **or** collection failed due to permissions/timeouts.
 - **Next:** Check the coverage status banner: if `INCOMPLETE`, open **Coverage** to inspect failures. If `COMPLETE` and you expected S3 buckets, re-run with `--include-s3-checks`; if you expected resources in another service (e.g. EKS, Route 53), check **Known Limitations** in `docs/SUPPORTED_SERVICES_AND_RULES.md`.
 
-## 9. S3 Shows `SKIPPED_OPTIONAL` in Coverage
+## 10. S3 Shows `SKIPPED_OPTIONAL` in Coverage
 - **What happened:** S3 is listed as `SKIPPED_OPTIONAL` (never marked healthy).
 - **Why:** By design, S3 checks are skipped on default scans so AWS Clarity never generates AWS S3 API request charges without explicit consent.
 - **Next:** Re-run with `--include-s3-checks` and confirm the cost prompt (or pass `--yes --include-s3-checks --confirm-s3-request-costs` in non-interactive shells).
 
-## 10. Browser Rejects Report Import
+## 11. Browser Rejects Report Import
 - **"Invalid JSON file":** Select the `.json` file generated by `aws-clarity scan --output aws-clarity-report.json` (not a CSV export or truncated file).
 - **"Blocked import: this file appears to contain AWS credential fields":** AWS Clarity refuses files containing `SecretAccessKey`, `SessionToken`, or temporary STS credential patterns so secrets are never imported into the browser.
 - **"Report file exceeds the 25 MB local browser safety limit":** Re-run `aws-clarity scan` with `--regions <subset>` and `--compact`.
 - **"Demo fixtures cannot be imported":** Use **Explore Live Demo** on the home screen for synthetic sample data.
 
-## 11. Scan Comparison Withheld or Findings Marked "Unverified"
+## 12. Scan Comparison Withheld or Findings Marked "Unverified"
 - **What happened:** Scan Diff displays `Comparison withheld` or lists prior findings under `? Unverified` instead of `✓ Resolved`.
 - **Why:** Comparison is withheld when two reports belong to **different AWS accounts** (to prevent misleading diffs), and prior findings are marked `Unverified` when the newer scan was `INCOMPLETE`, failed a rule check (`CHECK_FAILED`), or skipped an optional service (such as S3) that was previously scanned.
 - **Next:** Import two complete reports from the **same AWS account** with matching service/region scope to verify resolved findings.

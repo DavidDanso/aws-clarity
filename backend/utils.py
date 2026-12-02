@@ -28,9 +28,10 @@ DEFAULT_EXTERNAL_ID = "aws-clarity-scan"
 
 CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _CREDENTIAL_VALUE_RE = re.compile(
-    r"(?i)(aws_secret_access_key|aws_session_token|SecretAccessKey|SessionToken|SecurityToken)\s*([:=])\s*([^\s,'\"\}]+)"
+    r"(?i)(aws_secret_access_key|aws_session_token|SecretAccessKey|SessionToken|SecurityToken|TokenCode|mfa_code)\s*([:=])\s*([^\s,'\"\}]+)"
 )
 _ACCESS_KEY_ID_RE = re.compile(r"\b(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}\b")
+_URL_USERINFO_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s@]+)@")
 
 
 def mask_access_key_id(key_id: str | None) -> str:
@@ -84,18 +85,24 @@ def validate_commercial_aws_partition(
 
 
 def redact_credential_strings(text: str | None) -> str:
-    """Scrub accidental AWS credential/token values before printing errors or logs."""
+    """Scrub accidental AWS credential/token/proxy-auth values before printing errors or logs."""
     if text is None:
         return ""
     cleaned = _CREDENTIAL_VALUE_RE.sub(r"\1\2[REDACTED]", str(text))
     cleaned = _ACCESS_KEY_ID_RE.sub("[REDACTED-KEY-ID]", cleaned)
+    cleaned = _URL_USERINFO_RE.sub(r"\1[REDACTED]@", cleaned)
     return cleaned
 
+
+# Botocore `standard` retry mode counts `max_attempts` inclusive of the initial request
+# (`attempt_number < max_attempts`). `max_attempts=2` permits at most 1 retry for transient
+# throttling, HTTP 5xx, or connection resets while never retrying persistent permission errors
+# such as AccessDenied or UnauthorizedOperation, preserving the overall scan time budget.
 SCAN_BOTO_CONFIG = Config(
     connect_timeout=1.2,
     read_timeout=5,
     max_pool_connections=64,
-    retries={"max_attempts": 1, "mode": "standard"},
+    retries={"max_attempts": 2, "mode": "standard"},
 )
 
 _STS_CLIENT = None
