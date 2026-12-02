@@ -9,6 +9,7 @@ import json
 import os
 import re
 import socket
+import threading
 import time
 from urllib.parse import urlsplit
 import uuid
@@ -198,10 +199,11 @@ def discover_enabled_regions(session) -> tuple[list[str], dict]:
         if regions:
             return regions, {"mode": "auto_discovered", "status": "COMPLETE", "count": len(regions)}
     except ClientError as e:
-        code = e.response.get("Error", {}).get("Code", "AccessDenied")
+        code = e.response.get("Error", {}).get("Code", "ClientError")
         return list(DEFAULT_ENABLED_REGIONS), {
             "mode": "fallback_default_regions",
             "status": "INCOMPLETE",
+            "error_code": code,
             "reason": f"ec2:DescribeRegions failed ({code}); fell back to {len(DEFAULT_ENABLED_REGIONS)} default AWS regions. Opt-in regions may not be included.",
             "required_permission": "ec2:DescribeRegions",
         }
@@ -209,7 +211,8 @@ def discover_enabled_regions(session) -> tuple[list[str], dict]:
         return list(DEFAULT_ENABLED_REGIONS), {
             "mode": "fallback_default_regions",
             "status": "INCOMPLETE",
-            "reason": f"Region discovery failed ({e}); fell back to default AWS regions.",
+            "error_code": type(e).__name__,
+            "reason": f"Region discovery failed ({redact_credential_strings(str(e))}); fell back to default AWS regions.",
             "required_permission": "ec2:DescribeRegions",
         }
     return list(DEFAULT_ENABLED_REGIONS), {"mode": "fallback_default_regions", "status": "COMPLETE", "count": len(DEFAULT_ENABLED_REGIONS)}
@@ -395,6 +398,42 @@ def _resolve_https_proxy(host: str, port: int = 443) -> tuple[str | None, int | 
         return None, None, None
 
 
+def _resolve_addrinfo_with_timeout(
+    connect_host: str,
+    connect_port: int,
+    timeout: float,
+) -> tuple[list | None, BaseException | None, bool]:
+    """Run `socket.getaddrinfo(..., AF_UNSPEC, SOCK_STREAM)` with a bounded caller wait.
+
+    Note: Python's underlying OS `getaddrinfo()` syscall cannot be forcibly interrupted if an
+    unresponsive DNS server stalls; executing it on a daemon thread guarantees the caller
+    observes `timeout` without hanging the probe or outer scan deadline while the OS resolver
+    finishes cleaning up in the background.
+    """
+    result_box: dict[str, object] = {"infos": None, "error": None}
+    done = threading.Event()
+
+    def _worker() -> None:
+        try:
+            result_box["infos"] = socket.getaddrinfo(
+                connect_host,
+                connect_port,
+                socket.AF_UNSPEC,
+                socket.SOCK_STREAM,
+            )
+        except BaseException as exc:  # noqa: BLE001
+            result_box["error"] = exc
+        finally:
+            done.set()
+
+    worker = threading.Thread(target=_worker, daemon=True)
+    worker.start()
+    finished = done.wait(timeout=max(0.05, float(timeout)))
+    if not finished:
+        return None, None, True
+    return result_box["infos"], result_box["error"], False
+
+
 def _connect_tcp_dual_stack(
     connect_host: str,
     connect_port: int,
@@ -402,13 +441,17 @@ def _connect_tcp_dual_stack(
     label: str,
 ) -> tuple[bool, str | None]:
     """Dual-stack IPv4/IPv6 TCP connectivity check (`socket.AF_UNSPEC`) with bounded deadline."""
-    deadline = time.monotonic() + max(0.1, float(timeout))
-    try:
-        infos = socket.getaddrinfo(connect_host, connect_port, socket.AF_UNSPEC, socket.SOCK_STREAM)
-    except socket.gaierror as e:
-        return False, f"{label} DNS resolution failed ({redact_credential_strings(str(e))})"
-    except OSError as e:
-        return False, f"{label} unreachable ({redact_credential_strings(str(e))})"
+    budget = max(0.1, float(timeout))
+    deadline = time.monotonic() + budget
+    infos, dns_err, dns_timed_out = _resolve_addrinfo_with_timeout(connect_host, connect_port, budget)
+    if dns_timed_out:
+        return False, f"{label} DNS resolution timed out after {budget:.1f}s"
+    if isinstance(dns_err, socket.gaierror):
+        return False, f"{label} DNS resolution failed ({redact_credential_strings(str(dns_err))})"
+    if isinstance(dns_err, OSError):
+        return False, f"{label} unreachable ({redact_credential_strings(str(dns_err))})"
+    if dns_err is not None:
+        return False, f"{label} unreachable ({redact_credential_strings(str(dns_err))})"
 
     if not infos:
         return False, f"Could not resolve {label}"
@@ -548,24 +591,52 @@ def _scan_region_batch_local(
                     probe_executor.submit(_probe_region_endpoint, region, probe_timeout_s): region
                     for region in regions
                 }
-                for pfut in concurrent.futures.as_completed(probe_futs):
-                    region = probe_futs[pfut]
-                    reachable, reason = pfut.result()
-                    if reachable:
-                        for key, fn in regional_scanners.items():
-                            future_to_task[executor.submit(fn, session, region)] = (key, region)
-                    else:
-                        err_reason = reason or f"AWS region {region} endpoint unreachable"
-                        for key in regional_scanners:
-                            meta = SCANNER_METADATA[key]
-                            scanner_statuses.append(_scanner_status_entry(key, region, "FAILED", 0, err_reason))
-                            coverage_failures.append({
-                                "service": meta["service"],
-                                "label": meta["label"],
-                                "region": region,
-                                "reason": err_reason,
-                                "required_permission": meta["permission"],
-                            })
+                completed_probes = set()
+                probe_wait_budget = min(
+                    max(0.5, probe_timeout_s + 0.5),
+                    max(0.5, (started + deadline_s) - time.monotonic()),
+                )
+                try:
+                    for pfut in concurrent.futures.as_completed(probe_futs, timeout=probe_wait_budget):
+                        completed_probes.add(pfut)
+                        region = probe_futs[pfut]
+                        try:
+                            reachable, reason = pfut.result()
+                        except Exception as exc:
+                            reachable, reason = False, f"AWS region {region} probe failed ({redact_credential_strings(str(exc))})"
+                        if reachable:
+                            for key, fn in regional_scanners.items():
+                                future_to_task[executor.submit(fn, session, region)] = (key, region)
+                        else:
+                            err_reason = reason or f"AWS region {region} endpoint unreachable"
+                            for key in regional_scanners:
+                                meta = SCANNER_METADATA[key]
+                                scanner_statuses.append(_scanner_status_entry(key, region, "FAILED", 0, err_reason))
+                                coverage_failures.append({
+                                    "service": meta["service"],
+                                    "label": meta["label"],
+                                    "region": region,
+                                    "reason": err_reason,
+                                    "required_permission": meta["permission"],
+                                })
+                except concurrent.futures.TimeoutError:
+                    pass
+
+                for pfut, region in probe_futs.items():
+                    if pfut in completed_probes:
+                        continue
+                    pfut.cancel()
+                    err_reason = f"AWS regional endpoint ec2.{region}.amazonaws.com probe timed out after {probe_timeout_s:.1f}s"
+                    for key in regional_scanners:
+                        meta = SCANNER_METADATA[key]
+                        scanner_statuses.append(_scanner_status_entry(key, region, "FAILED", 0, err_reason))
+                        coverage_failures.append({
+                            "service": meta["service"],
+                            "label": meta["label"],
+                            "region": region,
+                            "reason": err_reason,
+                            "required_permission": meta["permission"],
+                        })
             finally:
                 probe_executor.shutdown(wait=False, cancel_futures=True)
         else:

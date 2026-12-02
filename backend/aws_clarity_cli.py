@@ -195,7 +195,11 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
     if args.json:
         print(json.dumps(result, indent=2))
-        return 0 if result["status"] in ("OK", "OK_WITH_UNTESTED") else 2
+        if result["status"] in ("OK", "OK_WITH_UNTESTED"):
+            return 0
+        if result["status"] == "UNAVAILABLE":
+            return 1
+        return 2
 
     summary = result.get("summary") or {}
     print(f"AWS Clarity Doctor v{CLI_VERSION} (local-only; zero data uploaded)")
@@ -207,6 +211,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         print(
             f"  Action Summary : {summary.get('passed', 0)} PASSED | "
             f"{summary.get('missing', 0)} MISSING | "
+            f"{summary.get('unavailable', 0)} UNAVAILABLE | "
             f"{summary.get('not_tested', 0)} NOT_TESTED | "
             f"{summary.get('skipped_optional', 0)} SKIPPED_OPTIONAL "
             f"(out of {summary.get('total_actions', 0)} allowlisted actions)"
@@ -216,31 +221,62 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     marker_map = {
         "PASSED": "OK  ",
         "MISSING": "MISS",
+        "UNAVAILABLE": "UNAV",
         "NOT_TESTED": "PART",
         "SKIPPED_OPTIONAL": "SKIP",
     }
     for svc, info in result["permission_checks"].items():
         status = info["status"]
-        marker = marker_map.get(status, "MISS")
+        marker = marker_map.get(status, "UNAV")
         total = info.get("total_actions")
         passed_n = info.get("passed_count")
-        counts = f" ({passed_n}/{total} passed)" if isinstance(total, int) and status in ("PASSED", "NOT_TESTED", "MISSING") else ""
+        counts = (
+            f" ({passed_n}/{total} passed)"
+            if isinstance(total, int) and status in ("PASSED", "NOT_TESTED", "MISSING", "UNAVAILABLE")
+            else ""
+        )
         detail = f" — {info['message']}" if info.get("message") else ""
         print(f"  [{marker}] {svc:<12} {status}{counts}{detail}")
         for act in info.get("actions") or []:
-            if act["status"] in ("MISSING", "NOT_TESTED"):
+            if act["status"] in ("MISSING", "UNAVAILABLE", "NOT_TESTED"):
                 act_msg = f" — {act['message']}" if act.get("message") else ""
                 print(f"           - {act['action']}: {act['status']}{act_msg}")
 
     if result["status"] == "INCOMPLETE":
         if result["missing_services"]:
             print(
-                f"\nMissing permissions for {len(result['missing_services'])} service(s): "
+                f"\nAuthorization denied for {len(result['missing_services'])} service(s): "
                 + ", ".join(result["missing_services"]),
                 file=sys.stderr,
             )
-        print("Run `aws-clarity policy --zero-cost-only` to inspect the exact least-privilege read-only IAM policy.", file=sys.stderr)
+            print(
+                "Run `aws-clarity policy --zero-cost-only` to inspect the required read-only IAM policy "
+                "(denials can also stem from resource policies, SCPs, VPC endpoint policies, or explicit denies).",
+                file=sys.stderr,
+            )
+        if result.get("unavailable_services"):
+            print(
+                f"Additionally, {len(result['unavailable_services'])} service probe(s) were UNAVAILABLE due to "
+                "network, proxy, timeout, throttling, or AWS service errors (not confirmed as missing IAM permissions): "
+                + ", ".join(result["unavailable_services"]),
+                file=sys.stderr,
+            )
         return 2
+
+    if result["status"] == "UNAVAILABLE":
+        unavail_svcs = result.get("unavailable_services") or []
+        print(
+            f"\nDiagnostic probes were UNAVAILABLE for {len(unavail_svcs)} service(s): "
+            + (", ".join(unavail_svcs) if unavail_svcs else "region discovery"),
+            file=sys.stderr,
+        )
+        print(
+            "These probes failed due to network, proxy, DNS, TLS, timeout, throttling, or AWS service errors — "
+            "NOT confirmed missing IAM permissions. Do not modify IAM policies for probe failures; "
+            "check connectivity/proxy settings and re-run `aws-clarity doctor`.",
+            file=sys.stderr,
+        )
+        return 1
 
     if result["status"] == "OK_WITH_UNTESTED":
         untested_count = len(result.get("untested_actions") or [])

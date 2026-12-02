@@ -19,10 +19,23 @@ Privacy, safety & cost guarantees:
 import concurrent.futures
 import datetime
 import re
+import socket
 import time
 import boto3
 from botocore.config import Config
-from botocore.exceptions import ClientError, NoCredentialsError, ProfileNotFound, TokenRetrievalError
+from botocore.exceptions import (
+    ClientError,
+    ConnectTimeoutError,
+    ConnectionError as BotocoreConnectionError,
+    EndpointConnectionError,
+    InvalidProxiesConfigError,
+    NoCredentialsError,
+    ProfileNotFound,
+    ProxyConnectionError,
+    ReadTimeoutError,
+    SSLError as BotocoreSSLError,
+    TokenRetrievalError,
+)
 
 from api_guard import (
     ALLOWED_AWS_OPERATIONS,
@@ -437,6 +450,76 @@ DOCTOR_SERVICE_ACTION_MATRIX: dict[str, tuple[str, ...]] = {
 
 _NON_EMPTY_STR = lambda v: isinstance(v, str) and bool(v.strip())  # noqa: E731
 
+# Conservative allowlist of AWS ClientError codes that indicate authorization denial.
+# Unknown service errors, throttling, timeouts, and transport failures are NEVER
+# classified as MISSING IAM permissions — they become UNAVAILABLE instead.
+_AUTHORIZATION_DENIAL_CODES = frozenset({
+    "AccessDenied",
+    "AccessDeniedException",
+    "UnauthorizedOperation",
+    "UnauthorizedException",
+    "Client.UnauthorizedOperation",
+})
+
+_THROTTLING_ERROR_CODES = frozenset({
+    "BandwidthLimitExceeded",
+    "EC2ThrottledException",
+    "LimitExceededException",
+    "ProvisionedThroughputExceededException",
+    "RequestLimitExceeded",
+    "RequestThrottled",
+    "RequestThrottledException",
+    "SlowDown",
+    "ThrottledException",
+    "Throttling",
+    "ThrottlingException",
+    "TooManyRequestsException",
+})
+
+_TRANSIENT_SERVICE_ERROR_CODES = frozenset({
+    "InternalError",
+    "InternalFailure",
+    "PriorRequestNotComplete",
+    "RequestTimeout",
+    "RequestTimeoutException",
+    "ServiceUnavailable",
+    "ServiceUnavailableException",
+})
+
+
+def _format_unavailable_transport_message(action: str, exc: Exception) -> str:
+    """Build a redacted, actionable non-permission message for transport/probe failures."""
+    safe_detail = redact_credential_strings(str(exc))
+    if isinstance(exc, (ProxyConnectionError, InvalidProxiesConfigError)):
+        return (
+            f"Could not verify {action}: HTTPS proxy connection failed ({type(exc).__name__}: {safe_detail}). "
+            "Check HTTPS_PROXY / NO_PROXY settings and proxy reachability (do not modify IAM policies for proxy errors)."
+        )
+    if isinstance(exc, BotocoreSSLError):
+        return (
+            f"Could not verify {action}: TLS/certificate verification failed ({type(exc).__name__}: {safe_detail}). "
+            "If behind a TLS-inspecting corporate proxy, configure AWS_CA_BUNDLE (do not modify IAM policies for TLS errors)."
+        )
+    if isinstance(exc, (ConnectTimeoutError, ReadTimeoutError, socket.timeout, TimeoutError)):
+        return (
+            f"Could not verify {action}: network or response timed out ({type(exc).__name__}). "
+            "Check network/VPN/proxy connectivity and re-run `aws-clarity doctor` (do not modify IAM policies for timeouts)."
+        )
+    if isinstance(exc, socket.gaierror):
+        return (
+            f"Could not verify {action}: DNS resolution failed ({safe_detail}). "
+            "Check DNS, IPv4/IPv6 network routing, or HTTPS_PROXY / NO_PROXY and re-run `aws-clarity doctor`."
+        )
+    if isinstance(exc, (EndpointConnectionError, BotocoreConnectionError, OSError)):
+        return (
+            f"Could not verify {action}: AWS endpoint connection failed ({type(exc).__name__}: {safe_detail}). "
+            "Check network, IPv4/IPv6, or HTTPS_PROXY / NO_PROXY connectivity and re-run `aws-clarity doctor`."
+        )
+    return (
+        f"Could not verify {action}: probe failed ({type(exc).__name__}: {safe_detail}). "
+        "This does not indicate a missing IAM permission; verify connectivity and re-run `aws-clarity doctor`."
+    )
+
 
 def _probe_single_action(
     action: str,
@@ -446,7 +529,12 @@ def _probe_single_action(
     resource_dependent: bool = False,
     benign_error_codes: frozenset[str] = frozenset(),
 ) -> tuple[dict, object]:
-    """Execute one bounded, read-only IAM action probe and return `(action_result, response)`."""
+    """Execute one bounded, read-only IAM action probe and return `(action_result, response)`.
+
+    Conservatively separates authorization denials (`MISSING`) from transient/transport/service
+    failures (`UNAVAILABLE`) so connectivity or service issues are never misreported as missing
+    IAM permissions.
+    """
     try:
         resp = probe_fn()
         return (
@@ -459,7 +547,7 @@ def _probe_single_action(
             resp,
         )
     except ClientError as exc:
-        code = exc.response.get("Error", {}).get("Code", "AccessDenied")
+        code = str(exc.response.get("Error", {}).get("Code") or "UnknownClientError")
         if code in benign_error_codes:
             return (
                 {
@@ -471,14 +559,51 @@ def _probe_single_action(
                 },
                 None,
             )
+        if code in _AUTHORIZATION_DENIAL_CODES:
+            if resource_dependent:
+                msg = (
+                    f"Access denied to tested operation/resource for {action} ({code}). "
+                    "Denial may stem from IAM identity policies, resource-based policies, SCPs, VPC endpoint policies, or explicit denies."
+                )
+            else:
+                msg = (
+                    f"Access denied for {action} ({code}). "
+                    "Check IAM identity policies, SCPs, permission boundaries, or explicit denies."
+                )
+            return (
+                {
+                    "service": service,
+                    "action": action,
+                    "status": "MISSING",
+                    "resource_dependent": resource_dependent,
+                    "error_code": code,
+                    "message": msg,
+                },
+                None,
+            )
+        if code in _THROTTLING_ERROR_CODES:
+            unavail_msg = (
+                f"Could not verify {action}: AWS throttled the request ({code}). "
+                "Wait briefly and re-run `aws-clarity doctor` (do not modify IAM policies for throttling)."
+            )
+        elif code in _TRANSIENT_SERVICE_ERROR_CODES:
+            unavail_msg = (
+                f"Could not verify {action}: temporary AWS service or timeout error ({code}). "
+                "Retry `aws-clarity doctor` shortly (do not modify IAM policies for transient service errors)."
+            )
+        else:
+            unavail_msg = (
+                f"Could not verify {action}: AWS returned non-authorization error ({code}). "
+                "This is not confirmed as a missing IAM permission; check AWS service/region status and retry."
+            )
         return (
             {
                 "service": service,
                 "action": action,
-                "status": "MISSING",
+                "status": "UNAVAILABLE",
                 "resource_dependent": resource_dependent,
                 "error_code": code,
-                "message": f"Permission check failed ({code}).",
+                "message": unavail_msg,
             },
             None,
         )
@@ -487,10 +612,10 @@ def _probe_single_action(
             {
                 "service": service,
                 "action": action,
-                "status": "MISSING",
+                "status": "UNAVAILABLE",
                 "resource_dependent": resource_dependent,
                 "error_code": type(exc).__name__,
-                "message": redact_credential_strings(str(exc)),
+                "message": _format_unavailable_transport_message(action, exc),
             },
             None,
         )
@@ -520,11 +645,12 @@ def _skipped_optional_action(service: str, action: str) -> dict:
 
 
 def _summarize_service_doctor_result(service: str, action_results: list[dict]) -> dict:
-    """Roll up per-action probe results honestly without labeling partial checks as PASSED."""
+    """Roll up per-action probe results honestly across PASSED/MISSING/UNAVAILABLE/NOT_TESTED/SKIPPED_OPTIONAL."""
     capability = (CORE_PERMISSIONS.get(service) or {}).get("capability", service)
     required_actions = [item["action"] for item in action_results]
     passed = [item for item in action_results if item["status"] == "PASSED"]
     missing = [item for item in action_results if item["status"] == "MISSING"]
+    unavailable = [item for item in action_results if item["status"] == "UNAVAILABLE"]
     not_tested = [item for item in action_results if item["status"] == "NOT_TESTED"]
     skipped = [item for item in action_results if item["status"] == "SKIPPED_OPTIONAL"]
 
@@ -538,12 +664,26 @@ def _summarize_service_doctor_result(service: str, action_results: list[dict]) -
         status = "MISSING"
         missing_names = ", ".join(item["action"] for item in missing)
         first_err = missing[0].get("error_code") or "AccessDenied"
+        notes = []
+        if unavailable:
+            notes.append(f"{len(unavailable)} probe(s) unavailable")
+        if not_tested:
+            notes.append(f"{len(not_tested)} dependent action(s) not tested")
+        extra = f" ({'; '.join(notes)})" if notes else ""
+        message = f"Access denied for action(s): {missing_names} ({first_err}){extra}."
+    elif unavailable:
+        status = "UNAVAILABLE"
+        unavail_names = ", ".join(item["action"] for item in unavailable)
+        first_err = unavailable[0].get("error_code") or "Unavailable"
         extra = (
             f" ({len(not_tested)} dependent action(s) not tested)"
             if not_tested
             else ""
         )
-        message = f"Missing/failed action(s): {missing_names} ({first_err}){extra}."
+        message = (
+            f"Could not verify action(s): {unavail_names} ({first_err}){extra} — "
+            "probe failed due to network, proxy, timeout, throttling, or AWS service error (not confirmed as missing IAM permission)."
+        )
     elif not_tested:
         status = "NOT_TESTED"
         untested_names = ", ".join(item["action"] for item in not_tested)
@@ -564,12 +704,15 @@ def _summarize_service_doctor_result(service: str, action_results: list[dict]) -
         "actions": action_results,
         "passed_count": len(passed),
         "missing_count": len(missing),
+        "unavailable_count": len(unavailable),
         "not_tested_count": len(not_tested),
         "skipped_count": len(skipped),
         "total_actions": len(action_results),
     }
     if missing and missing[0].get("error_code"):
         entry["error_code"] = missing[0]["error_code"]
+    elif unavailable and unavailable[0].get("error_code"):
+        entry["error_code"] = unavailable[0]["error_code"]
     if message:
         entry["message"] = message
     return entry
@@ -594,13 +737,22 @@ def _probe_service_actions(
                 "resource_dependent": False,
             }
         else:
+            reg_err_code = str(region_discovery.get("error_code") or "UnknownError")
+            is_reg_auth_denial = reg_err_code in _AUTHORIZATION_DENIAL_CODES
             describe_regions_res = {
                 "service": "EC2",
                 "action": "ec2:DescribeRegions",
-                "status": "MISSING",
+                "status": "MISSING" if is_reg_auth_denial else "UNAVAILABLE",
                 "resource_dependent": False,
-                "error_code": "AccessDenied",
-                "message": region_discovery.get("reason", "ec2:DescribeRegions failed."),
+                "error_code": reg_err_code,
+                "message": region_discovery.get(
+                    "reason",
+                    (
+                        f"Access denied for ec2:DescribeRegions ({reg_err_code})."
+                        if is_reg_auth_denial
+                        else f"Could not verify ec2:DescribeRegions ({reg_err_code})."
+                    ),
+                ),
             }
         res_instances, _ = _probe_single_action(
             "ec2:DescribeInstances",
@@ -1043,14 +1195,18 @@ def run_doctor(
     ]
 
     missing_services = [name for name, item in ordered_checks.items() if item["status"] == "MISSING"]
+    unavailable_services = [name for name, item in ordered_checks.items() if item["status"] == "UNAVAILABLE"]
     untested_services = [name for name, item in ordered_checks.items() if item["status"] == "NOT_TESTED"]
     missing_actions = [item["action"] for item in action_checks if item["status"] == "MISSING"]
+    unavailable_actions = [item["action"] for item in action_checks if item["status"] == "UNAVAILABLE"]
     untested_actions = [item["action"] for item in action_checks if item["status"] == "NOT_TESTED"]
     skipped_actions = [item["action"] for item in action_checks if item["status"] == "SKIPPED_OPTIONAL"]
     passed_actions = [item["action"] for item in action_checks if item["status"] == "PASSED"]
 
-    if missing_actions or region_discovery.get("status") != "COMPLETE":
+    if missing_actions:
         overall_status = "INCOMPLETE"
+    elif unavailable_actions or region_discovery.get("status") != "COMPLETE":
+        overall_status = "UNAVAILABLE"
     elif untested_actions:
         overall_status = "OK_WITH_UNTESTED"
     else:
@@ -1069,6 +1225,8 @@ def run_doctor(
         "action_checks": action_checks,
         "missing_services": missing_services,
         "missing_actions": missing_actions,
+        "unavailable_services": unavailable_services,
+        "unavailable_actions": unavailable_actions,
         "untested_services": untested_services,
         "untested_actions": untested_actions,
         "skipped_actions": skipped_actions,
@@ -1076,6 +1234,7 @@ def run_doctor(
             "total_actions": len(action_checks),
             "passed": len(passed_actions),
             "missing": len(missing_actions),
+            "unavailable": len(unavailable_actions),
             "not_tested": len(untested_actions),
             "skipped_optional": len(skipped_actions),
         },

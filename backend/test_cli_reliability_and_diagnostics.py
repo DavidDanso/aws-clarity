@@ -3,9 +3,12 @@ MFA AssumeRole Diagnostics, and Botocore Retry Behavior.
 """
 
 import io
+import json
 import os
 import socket
 import sys
+import threading
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -13,8 +16,12 @@ from unittest.mock import MagicMock, patch
 
 from botocore.exceptions import (
     ClientError,
+    ConnectTimeoutError,
     EndpointConnectionError,
     NoCredentialsError,
+    ProxyConnectionError,
+    ReadTimeoutError,
+    SSLError as BotocoreSSLError,
     TokenRetrievalError,
 )
 from botocore.retries.standard import RetryContext, StandardRetryConditions
@@ -45,10 +52,12 @@ def _make_full_mock_session(
 
     def _maybe_raise(svc: str, method: str, kwargs: dict):
         call_log.append((svc, method, dict(kwargs)))
-        code = deny_ops.get((svc, method))
-        if code:
+        spec = deny_ops.get((svc, method))
+        if spec:
+            if isinstance(spec, Exception):
+                raise spec
             raise ClientError(
-                {"Error": {"Code": code, "Message": f"Simulated {code} on {svc}.{method}"}},
+                {"Error": {"Code": spec, "Message": f"Simulated {spec} on {svc}.{method}"}},
                 method,
             )
 
@@ -375,6 +384,26 @@ class TestProxyAndDualStackRegionProbe(unittest.TestCase):
         self.assertFalse(ok_to)
         self.assertIn("connect timed out", reason_to)
 
+    def test_stalled_dns_resolution_is_bounded_by_probe_timeout(self):
+        release_dns = threading.Event()
+
+        def stalled_getaddrinfo(*_args, **_kwargs):
+            release_dns.wait(timeout=5.0)
+            return []
+
+        started = time.monotonic()
+        try:
+            with patch.dict(os.environ, {"HTTPS_PROXY": "", "https_proxy": "", "ALL_PROXY": "", "all_proxy": ""}, clear=False), \
+                 patch("lambda_handler.socket.getaddrinfo", side_effect=stalled_getaddrinfo):
+                ok, reason = lambda_handler._probe_region_endpoint("us-east-1", timeout=0.2)
+            elapsed = time.monotonic() - started
+        finally:
+            release_dns.set()
+
+        self.assertFalse(ok)
+        self.assertIn("DNS resolution timed out", reason)
+        self.assertLess(elapsed, 1.0, f"DNS timeout should bound probe promptly, took {elapsed:.2f}s")
+
 
 class TestDoctorActionAuditAndConsent(unittest.TestCase):
     def test_doctor_action_matrix_has_exact_34_action_parity_with_api_guard(self):
@@ -491,6 +520,139 @@ class TestDoctorActionAuditAndConsent(unittest.TestCase):
         self.assertIn("NOT_TESTED", text)
         self.assertIn("SKIPPED_OPTIONAL", text)
         self.assertIn("dynamodb:DescribeTable", text)
+
+    def test_doctor_classifies_auth_denials_as_missing_and_non_auth_failures_as_unavailable(self):
+        # 1. Explicit authorization denials -> MISSING (with conservative resource-policy wording)
+        session_denied, _ = _make_full_mock_session(
+            with_resources=True,
+            deny_ops={
+                ("rds", "describe_db_instances"): "AccessDenied",
+                ("ec2", "describe_instances"): "UnauthorizedOperation",
+                ("dynamodb", "describe_table"): "AccessDeniedException",
+                ("lambda", "list_functions"): "UnauthorizedException",
+            },
+        )
+        res_denied = local_engine.run_doctor(session_denied, include_s3_checks=False)
+        self.assertEqual(res_denied["status"], "INCOMPLETE")
+        self.assertEqual(res_denied["permission_checks"]["RDS"]["status"], "MISSING")
+        self.assertEqual(res_denied["permission_checks"]["EC2"]["status"], "MISSING")
+        self.assertEqual(res_denied["permission_checks"]["DynamoDB"]["status"], "MISSING")
+        self.assertEqual(res_denied["permission_checks"]["Lambda"]["status"], "MISSING")
+        self.assertEqual(res_denied["unavailable_actions"], [])
+        ddb_desc_act = next(a for a in res_denied["action_checks"] if a["action"] == "dynamodb:DescribeTable")
+        self.assertEqual(ddb_desc_act["status"], "MISSING")
+        self.assertIn("resource-based policies", ddb_desc_act["message"])
+        self.assertIn("SCPs", ddb_desc_act["message"])
+
+        # 2. Throttling, transient AWS service errors, unknown service errors, and transport/proxy/DNS/TLS
+        #    failures must NEVER become MISSING — they must become UNAVAILABLE with redacted details
+        secret_proxy = "http://proxyadmin:UltraSecretProxy88!@corp-proxy.internal:8080"
+        session_unavail, _ = _make_full_mock_session(
+            with_resources=True,
+            deny_ops={
+                ("rds", "describe_db_instances"): "ThrottlingException",
+                ("lambda", "list_functions"): "ServiceUnavailable",
+                ("cloudwatch", "describe_alarms"): "RequestTimeout",
+                ("logs", "describe_log_groups"): "WeirdUnrecognizedServiceError",
+                ("ec2", "describe_instances"): EndpointConnectionError(
+                    endpoint_url="https://ec2.us-east-1.amazonaws.com"
+                ),
+                ("ec2", "describe_vpcs"): ConnectTimeoutError(
+                    endpoint_url="https://ec2.us-east-1.amazonaws.com"
+                ),
+                ("ec2", "describe_volumes"): ReadTimeoutError(
+                    endpoint_url="https://ec2.us-east-1.amazonaws.com"
+                ),
+                ("dynamodb", "list_tables"): ProxyConnectionError(
+                    proxy_url=secret_proxy
+                ),
+                ("cloudtrail", "describe_trails"): socket.gaierror(-2, "DNS lookup failed"),
+                ("iam", "list_roles"): BotocoreSSLError(
+                    endpoint_url="https://iam.amazonaws.com",
+                    error="certificate verify failed TokenCode=987654",
+                ),
+            },
+        )
+        res_unavail = local_engine.run_doctor(session_unavail, include_s3_checks=False)
+
+        self.assertEqual(res_unavail["status"], "UNAVAILABLE")
+        self.assertEqual(res_unavail["missing_actions"], [])
+        self.assertEqual(res_unavail["missing_services"], [])
+        self.assertEqual(res_unavail["summary"]["missing"], 0)
+        self.assertEqual(res_unavail["summary"]["unavailable"], 10)
+
+        for action_name in (
+            "rds:DescribeDBInstances",
+            "lambda:ListFunctions",
+            "cloudwatch:DescribeAlarms",
+            "logs:DescribeLogGroups",
+            "ec2:DescribeInstances",
+            "ec2:DescribeVpcs",
+            "ec2:DescribeVolumes",
+            "dynamodb:ListTables",
+            "cloudtrail:DescribeTrails",
+            "iam:ListRoles",
+        ):
+            act = next(a for a in res_unavail["action_checks"] if a["action"] == action_name)
+            self.assertEqual(act["status"], "UNAVAILABLE", f"Expected {action_name} UNAVAILABLE, got {act}")
+
+        # No service with an UNAVAILABLE action may be labeled PASSED or MISSING
+        for svc in ("RDS", "Lambda", "CloudWatch", "EC2", "VPC", "EBS", "DynamoDB", "CloudTrail", "IAM"):
+            self.assertEqual(res_unavail["permission_checks"][svc]["status"], "UNAVAILABLE", f"Expected {svc} UNAVAILABLE")
+
+        # Sensitive proxy credentials and MFA token codes must remain redacted everywhere in output
+        serialized = json.dumps(res_unavail)
+        self.assertNotIn("proxyadmin", serialized)
+        self.assertNotIn("UltraSecretProxy88!", serialized)
+        self.assertNotIn("987654", serialized)
+
+    def test_doctor_describe_regions_non_auth_failure_is_unavailable_not_missing(self):
+        session, _ = _make_full_mock_session(
+            with_resources=True,
+            deny_ops={("ec2", "describe_regions"): "ThrottlingException"},
+        )
+        res = local_engine.run_doctor(session, include_s3_checks=False)
+        self.assertEqual(res["status"], "UNAVAILABLE")
+        self.assertEqual(res["missing_actions"], [])
+        reg_act = next(a for a in res["action_checks"] if a["action"] == "ec2:DescribeRegions")
+        self.assertEqual(reg_act["status"], "UNAVAILABLE")
+        self.assertEqual(res["permission_checks"]["EC2"]["status"], "UNAVAILABLE")
+
+    def test_cli_doctor_unavailable_exits_1_and_does_not_claim_missing_iam_or_all_passed(self):
+        session_unavail, _ = _make_full_mock_session(
+            with_resources=True,
+            deny_ops={
+                ("rds", "describe_db_instances"): "ThrottlingException",
+                ("lambda", "list_functions"): EndpointConnectionError(
+                    endpoint_url="https://lambda.us-east-1.amazonaws.com"
+                ),
+            },
+        )
+        out_buf, err_buf = io.StringIO(), io.StringIO()
+        with patch("aws_clarity_cli.create_local_session", return_value=session_unavail), \
+             redirect_stdout(out_buf), \
+             redirect_stderr(err_buf):
+            rc = aws_clarity_cli.main(["doctor"])
+
+        self.assertEqual(rc, 1)
+        stdout_text = out_buf.getvalue()
+        stderr_text = err_buf.getvalue()
+        self.assertIn("UNAVAILABLE", stdout_text)
+        self.assertNotIn("All required permissions tested and passed", stdout_text)
+        self.assertNotIn("All testable permissions passed", stdout_text)
+        self.assertIn("Do not modify IAM policies for probe failures", stderr_text)
+        self.assertNotIn("aws-clarity policy --zero-cost-only", stderr_text)
+
+        # JSON mode also returns exit code 1 for UNAVAILABLE
+        json_out = io.StringIO()
+        with patch("aws_clarity_cli.create_local_session", return_value=session_unavail), \
+             redirect_stdout(json_out):
+            rc_json = aws_clarity_cli.main(["doctor", "--json"])
+        self.assertEqual(rc_json, 1)
+        parsed = json.loads(json_out.getvalue())
+        self.assertEqual(parsed["status"], "UNAVAILABLE")
+        self.assertEqual(parsed["summary"]["unavailable"], 2)
+        self.assertEqual(parsed["summary"]["missing"], 0)
 
 
 class TestMFAAssumeRoleGuidanceAndRetries(unittest.TestCase):
@@ -616,6 +778,7 @@ class TestMFAAssumeRoleGuidanceAndRetries(unittest.TestCase):
             "IPv6",
             "PASSED",
             "MISSING",
+            "UNAVAILABLE",
             "NOT_TESTED",
             "SKIPPED_OPTIONAL",
             "mfa_serial",
