@@ -158,6 +158,19 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     if auth_err:
         print(f"Error: {auth_err}", file=sys.stderr)
         return 2
+
+    include_s3 = bool(args.include_s3_checks)
+    s3_confirmed = False
+    if include_s3:
+        s3_confirmed = _prompt_s3_consent(args.confirm_s3_request_costs)
+        if not s3_confirmed:
+            print(
+                "Aborting: optional S3 permission probes were not confirmed. Re-run without --include-s3-checks "
+                "for default zero-request-charge checks.",
+                file=sys.stderr,
+            )
+            return 2
+
     try:
         session = create_local_session(
             profile=args.profile,
@@ -166,7 +179,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         )
         result = run_doctor(
             session,
-            include_s3_checks=args.include_s3_checks,
+            include_s3_checks=include_s3,
+            confirm_s3_request_costs=s3_confirmed,
             allow_root=args.allow_root,
         )
     except RootIdentityBlockedError as exc:
@@ -181,30 +195,98 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
     if args.json:
         print(json.dumps(result, indent=2))
-        return 0 if result["status"] == "OK" else 2
+        if result["status"] in ("OK", "OK_WITH_UNTESTED"):
+            return 0
+        if result["status"] == "UNAVAILABLE":
+            return 1
+        return 2
 
+    summary = result.get("summary") or {}
     print(f"AWS Clarity Doctor v{CLI_VERSION} (local-only; zero data uploaded)")
     print(f"  AWS Account ID : {mask_account_id(result['account_id'])}")
     print(f"  Caller ARN     : {mask_caller_arn(result['caller_arn'])}")
+    print(f"  Probe Region   : {result.get('probe_region', 'us-east-1')}")
     print(f"  Enabled Regions: {len(result['enabled_regions'])} ({result['region_discovery'].get('status')})")
+    if summary:
+        print(
+            f"  Action Summary : {summary.get('passed', 0)} PASSED | "
+            f"{summary.get('missing', 0)} MISSING | "
+            f"{summary.get('unavailable', 0)} UNAVAILABLE | "
+            f"{summary.get('not_tested', 0)} NOT_TESTED | "
+            f"{summary.get('skipped_optional', 0)} SKIPPED_OPTIONAL "
+            f"(out of {summary.get('total_actions', 0)} allowlisted actions)"
+        )
     print("")
     print("Service Read-Only Permission Probes:")
+    marker_map = {
+        "PASSED": "OK  ",
+        "MISSING": "MISS",
+        "UNAVAILABLE": "UNAV",
+        "NOT_TESTED": "PART",
+        "SKIPPED_OPTIONAL": "SKIP",
+    }
     for svc, info in result["permission_checks"].items():
         status = info["status"]
-        marker = "OK  " if status == "PASSED" else ("SKIP" if status == "SKIPPED_OPTIONAL" else "MISS")
-        detail = f" — {info['message']}" if info.get("message") else ""
-        print(f"  [{marker}] {svc:<12} {status}{detail}")
-
-    if result["missing_services"]:
-        print(
-            f"\nMissing permissions for {len(result['missing_services'])} service(s): "
-            + ", ".join(result["missing_services"]),
-            file=sys.stderr,
+        marker = marker_map.get(status, "UNAV")
+        total = info.get("total_actions")
+        passed_n = info.get("passed_count")
+        counts = (
+            f" ({passed_n}/{total} passed)"
+            if isinstance(total, int) and status in ("PASSED", "NOT_TESTED", "MISSING", "UNAVAILABLE")
+            else ""
         )
-        print("Run `aws-clarity policy --zero-cost-only` to inspect the exact least-privilege read-only IAM policy.", file=sys.stderr)
+        detail = f" — {info['message']}" if info.get("message") else ""
+        print(f"  [{marker}] {svc:<12} {status}{counts}{detail}")
+        for act in info.get("actions") or []:
+            if act["status"] in ("MISSING", "UNAVAILABLE", "NOT_TESTED"):
+                act_msg = f" — {act['message']}" if act.get("message") else ""
+                print(f"           - {act['action']}: {act['status']}{act_msg}")
+
+    if result["status"] == "INCOMPLETE":
+        if result["missing_services"]:
+            print(
+                f"\nAuthorization denied for {len(result['missing_services'])} service(s): "
+                + ", ".join(result["missing_services"]),
+                file=sys.stderr,
+            )
+            print(
+                "Run `aws-clarity policy --zero-cost-only` to inspect the required read-only IAM policy "
+                "(denials can also stem from resource policies, SCPs, VPC endpoint policies, or explicit denies).",
+                file=sys.stderr,
+            )
+        if result.get("unavailable_services"):
+            print(
+                f"Additionally, {len(result['unavailable_services'])} service probe(s) were UNAVAILABLE due to "
+                "network, proxy, timeout, throttling, or AWS service errors (not confirmed as missing IAM permissions): "
+                + ", ".join(result["unavailable_services"]),
+                file=sys.stderr,
+            )
         return 2
 
-    print("\nAll checked permissions passed. Ready to run `aws-clarity scan`.")
+    if result["status"] == "UNAVAILABLE":
+        unavail_svcs = result.get("unavailable_services") or []
+        print(
+            f"\nDiagnostic probes were UNAVAILABLE for {len(unavail_svcs)} service(s): "
+            + (", ".join(unavail_svcs) if unavail_svcs else "region discovery"),
+            file=sys.stderr,
+        )
+        print(
+            "These probes failed due to network, proxy, DNS, TLS, timeout, throttling, or AWS service errors — "
+            "NOT confirmed missing IAM permissions. Do not modify IAM policies for probe failures; "
+            "check connectivity/proxy settings and re-run `aws-clarity doctor`.",
+            file=sys.stderr,
+        )
+        return 1
+
+    if result["status"] == "OK_WITH_UNTESTED":
+        untested_count = len(result.get("untested_actions") or [])
+        print(
+            f"\nAll testable permissions passed; {untested_count} resource-dependent action(s) were NOT_TESTED "
+            "because no matching resource existed in the probe region (they will be verified during `aws-clarity scan`)."
+        )
+        return 0
+
+    print("\nAll required permissions tested and passed. Ready to run `aws-clarity scan`.")
     return 0
 
 
@@ -429,7 +511,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_doc.add_argument("--profile", help="AWS CLI / IAM Identity Center profile name")
     p_doc.add_argument("--role-arn", help="Optional customer-owned read-only IAM Role ARN to assume locally")
     p_doc.add_argument("--external-id", help="Optional External ID when using --role-arn")
-    p_doc.add_argument("--include-s3-checks", action="store_true", help="Also probe optional S3 read permissions")
+    p_doc.add_argument(
+        "--include-s3-checks",
+        action="store_true",
+        help="Also probe optional S3 read permissions (uses S3 LIST/GET requests; requires explicit consent)",
+    )
+    p_doc.add_argument(
+        "--confirm-s3-request-costs",
+        action="store_true",
+        help="Explicitly confirm potential S3 API request charges for non-interactive `doctor --include-s3-checks` runs",
+    )
     p_doc.add_argument("--allow-root", action="store_true", help="Override safety refusal for AWS account root credentials (not recommended)")
     p_doc.add_argument("--json", action="store_true", help="Emit JSON output")
     p_doc.set_defaults(func=cmd_doctor)
