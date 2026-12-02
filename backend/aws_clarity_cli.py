@@ -12,6 +12,7 @@ Usage:
 import argparse
 import json
 import os
+import secrets
 import stat
 import sys
 
@@ -33,21 +34,186 @@ from local_engine import (
 from utils import redact_credential_strings
 
 
-def _write_secure_json(path: str, payload: dict, pretty: bool = True) -> None:
-    """Write report JSON locally with owner-only permissions (0600 on POSIX; user ACLs on Windows)."""
-    text = json.dumps(payload, default=str, indent=2 if pretty else None) + "\n"
-    parent = os.path.dirname(os.path.abspath(path))
-    if parent:
-        os.makedirs(parent, exist_ok=True)
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
-    fd = os.open(path, flags, 0o600)
-    if os.name == "posix":
+def _supports_dir_fd_ops() -> bool:
+    """Return True on POSIX platforms supporting directory-FD-pinned atomic operations."""
+    return (
+        os.name == "posix"
+        and hasattr(os, "O_DIRECTORY")
+        and os.open in os.supports_dir_fd
+        and os.lstat in os.supports_dir_fd
+        and os.replace in os.supports_dir_fd
+        and os.unlink in os.supports_dir_fd
+    )
+
+
+def _validate_output_path_syntax(path: str) -> tuple[str, str, str]:
+    """Validate output path syntax and return `(abs_path, parent_dir, base_name)`."""
+    if not isinstance(path, str) or not path.strip():
+        raise ValueError("Output file path must be a non-empty regular file path.")
+    if "\x00" in path:
+        raise ValueError("Output file path contains an invalid NUL byte.")
+    if path.endswith(os.sep) or (os.altsep and path.endswith(os.altsep)):
+        raise IsADirectoryError(f"Output path '{path}' ends with a directory separator; specify a regular file path.")
+    abs_path = os.path.abspath(path)
+    parent_dir = os.path.dirname(abs_path)
+    base_name = os.path.basename(abs_path)
+    if not parent_dir or base_name in ("", ".", ".."):
+        raise ValueError(f"Output path '{path}' must reference a regular file name.")
+    return abs_path, parent_dir, base_name
+
+
+_WINDOWS_LINK_REPARSE_TAGS = frozenset({
+    getattr(stat, "IO_REPARSE_TAG_SYMLINK", 0xA000000C),
+    getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", 0xA0000003),
+})
+
+
+def _validate_target_stat(st: os.stat_result, display_path: str) -> None:
+    """Reject symbolic links, NTFS junctions, directories, and non-regular files."""
+    reparse_tag = getattr(st, "st_reparse_tag", 0)
+    if stat.S_ISLNK(st.st_mode) or reparse_tag in _WINDOWS_LINK_REPARSE_TAGS:
+        raise PermissionError(
+            f"Refusing to write to symbolic link '{display_path}'. Specify a regular file path instead."
+        )
+    if stat.S_ISDIR(st.st_mode):
+        raise IsADirectoryError(
+            f"Output path '{display_path}' is a directory; specify a regular file path."
+        )
+    if not stat.S_ISREG(st.st_mode):
+        raise OSError(
+            f"Refusing to write to non-regular file '{display_path}'; specify a regular file path."
+        )
+
+
+def _check_existing_target(target_name: str, display_path: str, *, dir_fd: int | None = None) -> None:
+    """Inspect existing leaf target without following symlinks and reject unsafe targets."""
+    try:
+        st = os.lstat(target_name, dir_fd=dir_fd) if dir_fd is not None else os.lstat(target_name)
+    except FileNotFoundError:
+        return
+    _validate_target_stat(st, display_path)
+
+
+def _preflight_output_target(path: str) -> None:
+    """Fail fast on syntactically invalid or existing unsafe output targets without creating files."""
+    abs_path, _, _ = _validate_output_path_syntax(path)
+    _check_existing_target(abs_path, path)
+
+
+def _open_unique_temp_file(
+    parent_dir: str,
+    mode: int,
+    *,
+    dir_fd: int | None = None,
+) -> tuple[str, int]:
+    """Open a new, unpredictable, owner-only temp file with O_CREAT|O_EXCL (+ O_NOFOLLOW when supported)."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    if hasattr(os, "O_CLOEXEC"):
+        flags |= os.O_CLOEXEC
+    if hasattr(os, "O_BINARY"):
+        flags |= os.O_BINARY
+
+    for _ in range(8):
+        tmp_name = f".aws-clarity-{secrets.token_hex(12)}.tmp"
+        open_target = tmp_name if dir_fd is not None else os.path.join(parent_dir, tmp_name)
         try:
-            os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
-        except OSError:
-            pass
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(text)
+            fd = (
+                os.open(open_target, flags, mode, dir_fd=dir_fd)
+                if dir_fd is not None
+                else os.open(open_target, flags, mode)
+            )
+            return open_target, fd
+        except FileExistsError:
+            continue
+    raise OSError("Could not allocate a unique temporary output file after multiple attempts.")
+
+
+def _write_temp_fd_and_sync(fd: int, text: str, mode: int) -> None:
+    """Verify regular-file FD, enforce FD-based permissions on POSIX, write, flush, and fsync."""
+    fd_owned_by_fh = False
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError("Temporary output descriptor is not a regular file.")
+        if os.name == "posix" and hasattr(os, "fchmod"):
+            os.fchmod(fd, mode)
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fd_owned_by_fh = True
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+    finally:
+        if not fd_owned_by_fh:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
+def _write_secure_text(path: str, text: str, *, mode: int = 0o600) -> None:
+    """Atomically write UTF-8 text to a regular file without following symlinks.
+
+    Security properties:
+    - Refuses existing symlinks (including dangling symlinks), reparse points, directories,
+      and non-regular files via `os.lstat`.
+    - Creates an unpredictable CSPRNG-named temporary file in the same directory using
+      `O_CREAT | O_EXCL` (+ `O_NOFOLLOW` and `O_CLOEXEC` where supported).
+    - Enforces owner-only permissions (`0600`) via `os.fchmod(fd, mode)` on the open file
+      descriptor on POSIX (eliminating pathname-based `chmod` TOCTOU races and never silently
+      ignoring permission failures).
+    - Flushes and `fsync`s before atomic `os.replace`, pinning directory operations with
+      `dir_fd` on POSIX platforms that support it, and unlinking the temporary file on any error.
+    """
+    abs_path, parent_dir, base_name = _validate_output_path_syntax(path)
+    os.makedirs(parent_dir, mode=0o700, exist_ok=True)
+    if not os.path.isdir(parent_dir):
+        raise NotADirectoryError(f"Output parent path for '{path}' is not a directory.")
+
+    if _supports_dir_fd_ops():
+        dir_flags = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_CLOEXEC", 0)
+        dir_fd = os.open(parent_dir, dir_flags)
+        try:
+            _check_existing_target(base_name, path, dir_fd=dir_fd)
+            tmp_name, fd = _open_unique_temp_file(parent_dir, mode, dir_fd=dir_fd)
+            replaced = False
+            try:
+                _write_temp_fd_and_sync(fd, text, mode)
+                _check_existing_target(base_name, path, dir_fd=dir_fd)
+                os.replace(tmp_name, base_name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+                replaced = True
+            finally:
+                if not replaced:
+                    try:
+                        os.unlink(tmp_name, dir_fd=dir_fd)
+                    except OSError:
+                        pass
+        finally:
+            os.close(dir_fd)
+        return
+
+    # Cross-platform fallback (e.g., Windows where dir_fd / O_NOFOLLOW / fchmod are unavailable)
+    _check_existing_target(abs_path, path)
+    tmp_path, fd = _open_unique_temp_file(parent_dir, mode)
+    replaced = False
+    try:
+        _write_temp_fd_and_sync(fd, text, mode)
+        _check_existing_target(abs_path, path)
+        os.replace(tmp_path, abs_path)
+        replaced = True
+    finally:
+        if not replaced:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+
+def _write_secure_json(path: str, payload: dict, pretty: bool = True) -> None:
+    """Serialize and atomically write report JSON with owner-only permissions (0600 on POSIX)."""
+    text = json.dumps(payload, default=str, indent=2 if pretty else None) + "\n"
+    _write_secure_text(path, text, mode=0o600)
 
 
 def _prompt_s3_consent(confirm_flag: bool) -> bool:
@@ -404,6 +570,13 @@ def cmd_scan(args: argparse.Namespace) -> int:
         print(f"Error: {auth_err}", file=sys.stderr)
         return 2
 
+    if args.output != "-":
+        try:
+            _preflight_output_target(args.output)
+        except (OSError, ValueError) as exc:
+            print(f"Error: {redact_credential_strings(str(exc))}", file=sys.stderr)
+            return 1
+
     include_s3 = bool(args.include_s3_checks)
     s3_confirmed = False
     if include_s3:
@@ -475,7 +648,11 @@ def cmd_scan(args: argparse.Namespace) -> int:
         print(json.dumps(report, default=str, indent=2 if not args.compact else None))
     else:
         print(f"  Writing local report to {output_path}...", file=sys.stderr)
-        _write_secure_json(output_path, report, pretty=not args.compact)
+        try:
+            _write_secure_json(output_path, report, pretty=not args.compact)
+        except (OSError, ValueError) as exc:
+            print(f"Error: Failed to write local report safely: {redact_credential_strings(str(exc))}", file=sys.stderr)
+            return 1
         _print_final_scan_summary(report, output_path, include_s3=include_s3)
 
     return 0
@@ -485,8 +662,11 @@ def cmd_policy(args: argparse.Namespace) -> int:
     doc = build_policy_document(include_s3=not args.zero_cost_only)
     text = json.dumps(doc, indent=2) + "\n"
     if args.output:
-        with open(args.output, "w", encoding="utf-8") as fh:
-            fh.write(text)
+        try:
+            _write_secure_text(args.output, text, mode=0o600)
+        except (OSError, ValueError) as exc:
+            print(f"Error: Failed to write IAM policy safely: {redact_credential_strings(str(exc))}", file=sys.stderr)
+            return 1
         print(f"Wrote read-only IAM policy ({len(doc['Statement'][0]['Action'])} actions) to {args.output}", file=sys.stderr)
     else:
         sys.stdout.write(text)
