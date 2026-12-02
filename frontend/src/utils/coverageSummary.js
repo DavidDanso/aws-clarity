@@ -13,13 +13,17 @@ function isPlainObject(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
+function isValidNonNegativeFiniteNumber(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
 function buildUnknownRow(meta, reason = "") {
   return {
     service: meta.service,
     scope: meta.scope,
     status: "UNKNOWN",
     resource_count: null,
-    failure_count: 0,
+    failure_count: null,
     resource_types: meta.resources.map((label) => ({ label })),
     ...(reason ? { metadata_issue: reason } : {}),
   };
@@ -200,30 +204,40 @@ export function validateServiceCoverageMetadata(coverageInput) {
       }
     }
 
-    // Validate numeric resource_count for non-skipped services (never fabricate counts on bad types)
-    let safeResourceCount = null;
-    if (rawStatus === "SKIPPED_OPTIONAL") {
-      safeResourceCount = 0;
-      validSkippedOptionalServices.push(svc);
-    } else if (
-      typeof entry.resource_count === "number" &&
-      Number.isFinite(entry.resource_count) &&
-      entry.resource_count >= 0
-    ) {
-      safeResourceCount = entry.resource_count;
-    } else if (entry.resource_count === undefined) {
-      safeResourceCount = 0;
-    } else {
-      const reason = `Malformed resource_count for service '${svc}' in coverage.service_summary.`;
+    // Strictly validate numeric resource_count and failure_count (never substitute 0 for missing/invalid counts)
+    if (!isValidNonNegativeFiniteNumber(entry.resource_count)) {
+      const reason = `Missing or invalid resource_count for service '${svc}' in coverage.service_summary (expected a finite non-negative number).`;
       metadataIssues.push(reason);
       serviceRows.push(buildUnknownRow(meta, reason));
       continue;
     }
 
-    const safeFailureCount =
-      typeof entry.failure_count === "number" && Number.isFinite(entry.failure_count) && entry.failure_count >= 0
-        ? entry.failure_count
-        : 0;
+    if (!isValidNonNegativeFiniteNumber(entry.failure_count)) {
+      const reason = `Missing or invalid failure_count for service '${svc}' in coverage.service_summary (expected a finite non-negative number).`;
+      metadataIssues.push(reason);
+      serviceRows.push(buildUnknownRow(meta, reason));
+      continue;
+    }
+
+    if (rawStatus === "COMPLETE" && entry.failure_count > 0) {
+      const reason = `Contradictory coverage metadata for '${svc}': status is COMPLETE but failure_count is ${entry.failure_count}.`;
+      metadataIssues.push(reason);
+      serviceRows.push(buildUnknownRow(meta, reason));
+      continue;
+    }
+
+    if (rawStatus === "SKIPPED_OPTIONAL") {
+      if (entry.resource_count > 0 || entry.failure_count > 0) {
+        const reason = `Contradictory coverage metadata for skipped optional service '${svc}': expected resource_count=0 and failure_count=0, got resource_count=${entry.resource_count}, failure_count=${entry.failure_count}.`;
+        metadataIssues.push(reason);
+        serviceRows.push(buildUnknownRow(meta, reason));
+        continue;
+      }
+      validSkippedOptionalServices.push(svc);
+    }
+
+    const safeResourceCount = entry.resource_count;
+    const safeFailureCount = entry.failure_count;
 
     const safeResourceTypes = Array.isArray(entry.resource_types)
       ? entry.resource_types

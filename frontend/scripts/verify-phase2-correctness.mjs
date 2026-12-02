@@ -310,8 +310,8 @@ function evalReportWithOverviewAndModalParity(report, resources = []) {
   assert.equal(overviewCov.isIncomplete, modalStandaloneCov.isIncomplete);
   assert.deepEqual(overviewCov.metadataIssues, modalStandaloneCov.metadataIssues);
   assert.deepEqual(
-    overviewCov.serviceRows.map((r) => [r.service, r.status, r.resource_count]),
-    modalStandaloneCov.serviceRows.map((r) => [r.service, r.status, r.resource_count])
+    overviewCov.serviceRows.map((r) => [r.service, r.status, r.resource_count, r.failure_count]),
+    modalStandaloneCov.serviceRows.map((r) => [r.service, r.status, r.resource_count, r.failure_count])
   );
   const score = computeScore(resources, overviewCov.isIncomplete, []);
   return { overviewCov, score };
@@ -640,6 +640,131 @@ function evalReportWithOverviewAndModalParity(report, resources = []) {
   assert.equal(c3.servicesUnknownCount, 1);
   assert.equal(c3.serviceRows.find((r) => r.service === "EC2").status, "UNKNOWN");
   assert.equal(s3.isAvailable, false);
+}
+
+// 7. Stage 4B.1 Final PR #5 Correction: Strict numeric resource_count & failure_count validation (never manufacture 0)
+function buildReportWithMutatedService(serviceName, mutator, skippedOptional = []) {
+  const rows = buildCanonicalSummary().map((row) => {
+    if (row.service !== serviceName) return row;
+    const clone = { ...row };
+    mutator(clone);
+    return clone;
+  });
+  return {
+    schema_version: "aws-clarity-report/v1",
+    status: "COMPLETE",
+    coverage: {
+      status: "COMPLETE",
+      services_skipped_optional: skippedOptional,
+      service_summary: rows,
+      failures: [],
+    },
+  };
+}
+
+// 7a-7g. Invalid or contradictory counts on COMPLETE entry -> affected service UNKNOWN, never COMPLETE, score withheld
+const invalidCompleteCountCases = [
+  ["COMPLETE with missing resource_count", (r) => { delete r.resource_count; }],
+  ["COMPLETE with null resource_count", (r) => { r.resource_count = null; }],
+  ["COMPLETE with string resource_count", (r) => { r.resource_count = "2"; }],
+  ["COMPLETE with negative resource_count", (r) => { r.resource_count = -1; }],
+  ["COMPLETE with Infinity resource_count", (r) => { r.resource_count = Infinity; }],
+  ["COMPLETE with missing failure_count", (r) => { delete r.failure_count; }],
+  ["COMPLETE with null failure_count", (r) => { r.failure_count = null; }],
+  ["COMPLETE with negative failure_count", (r) => { r.failure_count = -1; }],
+  ["COMPLETE with string failure_count", (r) => { r.failure_count = "0"; }],
+  ["COMPLETE with Infinity failure_count", (r) => { r.failure_count = Infinity; }],
+  ["COMPLETE with failure_count > 0", (r) => { r.failure_count = 1; }],
+];
+for (const [label, mutator] of invalidCompleteCountCases) {
+  const report = buildReportWithMutatedService("RDS", mutator);
+  const { overviewCov, score } = evalReportWithOverviewAndModalParity(report);
+  const rdsRow = overviewCov.serviceRows.find((r) => r.service === "RDS");
+  assert.equal(rdsRow.status, "UNKNOWN", `${label}: RDS must become UNKNOWN`);
+  assert.equal(rdsRow.resource_count, null, `${label}: must not fabricate resource_count`);
+  assert.equal(rdsRow.failure_count, null, `${label}: must not fabricate failure_count`);
+  assert.equal(overviewCov.servicesSupportedTotal, 10, `${label}: denominator stays 10`);
+  assert.equal(overviewCov.servicesTargetCount, 10, `${label}: target stays 10`);
+  assert.equal(overviewCov.servicesCompleteCount, 9, `${label}: RDS must not count as COMPLETE`);
+  assert.equal(overviewCov.servicesUnknownCount, 1, `${label}: 1 UNKNOWN service`);
+  assert.equal(overviewCov.isIncomplete, true, `${label}: coverage must be incomplete`);
+  assert.equal(overviewCov.coverageMetadataInconsistent, true, `${label}: metadata inconsistent`);
+  assert.equal(overviewCov.rulesUnverified, 4, `${label}: RDS rules must be unverified`);
+  assert.equal(score.isAvailable, false, `${label}: score must be withheld`);
+  assert.equal(score.score, null, `${label}: score must be null`);
+}
+
+// 7h. INCOMPLETE with valid numeric counts -> preserved accurately as INCOMPLETE (not UNKNOWN), score withheld
+{
+  const report = buildReportWithMutatedService("RDS", (r) => {
+    r.status = "INCOMPLETE";
+    r.resource_count = 2;
+    r.failure_count = 1;
+  });
+  report.status = "INCOMPLETE";
+  report.coverage.status = "INCOMPLETE";
+  report.coverage.failures = [{ service: "RDS", region: "us-east-1", reason: "AccessDenied" }];
+  const { overviewCov, score } = evalReportWithOverviewAndModalParity(report);
+  const rdsRow = overviewCov.serviceRows.find((r) => r.service === "RDS");
+  assert.equal(rdsRow.status, "INCOMPLETE");
+  assert.equal(rdsRow.resource_count, 2);
+  assert.equal(rdsRow.failure_count, 1);
+  assert.equal(overviewCov.coverageMetadataInconsistent, false);
+  assert.equal(overviewCov.servicesCompleteCount, 9);
+  assert.equal(overviewCov.servicesFailedCount, 1);
+  assert.equal(overviewCov.servicesUnknownCount, 0);
+  assert.equal(overviewCov.isIncomplete, true);
+  assert.equal(score.isAvailable, false);
+}
+
+// 7i. Valid SKIPPED_OPTIONAL S3 entry (resource_count=0, failure_count=0) -> valid skip, 9/9 complete, score available
+{
+  const report = buildReportWithMutatedService(
+    "S3",
+    (r) => {
+      r.status = "SKIPPED_OPTIONAL";
+      r.resource_count = 0;
+      r.failure_count = 0;
+    },
+    ["S3"]
+  );
+  const { overviewCov, score } = evalReportWithOverviewAndModalParity(report);
+  const s3Row = overviewCov.serviceRows.find((r) => r.service === "S3");
+  assert.equal(s3Row.status, "SKIPPED_OPTIONAL");
+  assert.equal(s3Row.resource_count, 0);
+  assert.equal(s3Row.failure_count, 0);
+  assert.equal(overviewCov.coverageMetadataInconsistent, false);
+  assert.equal(overviewCov.isIncomplete, false);
+  assert.equal(overviewCov.servicesSkippedCount, 1);
+  assert.equal(overviewCov.servicesTargetCount, 9);
+  assert.equal(overviewCov.servicesCompleteCount, 9);
+  assert.equal(score.isAvailable, true);
+}
+
+// 7j. SKIPPED_OPTIONAL S3 entry with contradictory or invalid counts -> UNKNOWN, not skipped, score withheld
+const invalidSkippedCases = [
+  ["SKIPPED_OPTIONAL with resource_count > 0", (r) => { r.status = "SKIPPED_OPTIONAL"; r.resource_count = 3; r.failure_count = 0; }],
+  ["SKIPPED_OPTIONAL with failure_count > 0", (r) => { r.status = "SKIPPED_OPTIONAL"; r.resource_count = 0; r.failure_count = 1; }],
+  ["SKIPPED_OPTIONAL with missing resource_count", (r) => { r.status = "SKIPPED_OPTIONAL"; delete r.resource_count; r.failure_count = 0; }],
+  ["SKIPPED_OPTIONAL with missing failure_count", (r) => { r.status = "SKIPPED_OPTIONAL"; r.resource_count = 0; delete r.failure_count; }],
+  ["SKIPPED_OPTIONAL with null resource_count", (r) => { r.status = "SKIPPED_OPTIONAL"; r.resource_count = null; r.failure_count = 0; }],
+  ["SKIPPED_OPTIONAL with negative failure_count", (r) => { r.status = "SKIPPED_OPTIONAL"; r.resource_count = 0; r.failure_count = -1; }],
+];
+for (const [label, mutator] of invalidSkippedCases) {
+  const report = buildReportWithMutatedService("S3", mutator, ["S3"]);
+  const { overviewCov, score } = evalReportWithOverviewAndModalParity(report);
+  const s3Row = overviewCov.serviceRows.find((r) => r.service === "S3");
+  assert.equal(s3Row.status, "UNKNOWN", `${label}: S3 must become UNKNOWN`);
+  assert.equal(s3Row.resource_count, null, `${label}: must not fabricate resource_count`);
+  assert.equal(s3Row.failure_count, null, `${label}: must not fabricate failure_count`);
+  assert.equal(overviewCov.servicesSkippedCount, 0, `${label}: invalid skipped row must not count as skipped`);
+  assert.equal(overviewCov.servicesTargetCount, 10, `${label}: target denominator stays 10`);
+  assert.equal(overviewCov.servicesCompleteCount, 9, `${label}: only 9 other services complete`);
+  assert.equal(overviewCov.servicesUnknownCount, 1, `${label}: S3 counted as UNKNOWN`);
+  assert.equal(overviewCov.isIncomplete, true, `${label}: coverage must be incomplete`);
+  assert.equal(overviewCov.coverageMetadataInconsistent, true, `${label}: metadata inconsistent`);
+  assert.equal(score.isAvailable, false, `${label}: score must be withheld`);
+  assert.equal(score.score, null, `${label}: score must be null`);
 }
 
 console.log("All Phase 2 frontend rule catalog, coverage/scoring integrity, and absolute-URL checks passed.");
