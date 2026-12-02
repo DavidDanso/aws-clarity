@@ -52,12 +52,37 @@ AWS Clarity provides visibility and assessment of supported AWS configurations. 
 
 ## Quick Start
 
+- **Production web dashboard (canonical CloudFront site):** https://dmydkbmdw1lzr.cloudfront.net
+- **Source repository (GitHub):** https://github.com/DavidDanso/aws-clarity
+- **Local dashboard development (Vite):** `cd frontend && npm run dev`
+
+### Prerequisites
+
+- **Python 3.10+** (`python3 --version` on macOS/Linux; `py --version` on Windows PowerShell)
+- **AWS CLI v2** (`aws --version`) for the documented AWS CLI profile and IAM Identity Center (`aws sso login`) workflows
+- **An existing authorized AWS CLI profile or IAM Identity Center session** (`aws configure list-profiles`) — never create permanent AWS access keys for AWS Clarity
+- **`pipx` is optional** (not pre-installed on most systems) — built-in Python `venv` is a fully supported alternative below
+
 ```bash
-# 1. Install the local CLI (Python 3.10+) — download & verify v1.1.0 wheel from:
-#    https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.0
-#    (or install directly from a cloned checkout below)
-python3 -m venv .venv && source .venv/bin/activate
-pip install .
+# 0. Verify prerequisites (Windows PowerShell: use `py --version` instead of `python3 --version`)
+python3 --version
+aws --version
+aws configure list-profiles
+
+# 1. Install the local CLI
+# Option A (published release wheel — verify SHA256SUMS.txt first from v1.1.0 on GitHub Releases,
+#           then run from your download folder, e.g. `cd ~/Downloads`):
+python3 -m venv ~/.aws-clarity
+~/.aws-clarity/bin/pip install ./aws_clarity-1.1.0-py3-none-any.whl
+~/.aws-clarity/bin/aws-clarity version
+# (If `pipx` is installed: `pipx install ./aws_clarity-1.1.0-py3-none-any.whl` and `aws-clarity version`)
+#
+# Option B (source checkout — builds from Git instead of the checksummed v1.1.0 wheel):
+git clone https://github.com/DavidDanso/aws-clarity.git
+cd aws-clarity
+python3 -m venv ~/.aws-clarity
+~/.aws-clarity/bin/pip install .
+~/.aws-clarity/bin/aws-clarity version
 
 # 2. Authenticate with your existing AWS CLI / IAM Identity Center profile
 #    (Recommended: use a dedicated read-only IAM role or SSO permission set)
@@ -65,16 +90,20 @@ aws sso login --profile my-profile
 aws sts get-caller-identity --profile my-profile
 
 # 3. Verify active AWS identity & read-only permissions locally
-aws-clarity doctor --profile my-profile
+#    (Replace `~/.aws-clarity/bin/aws-clarity` with `aws-clarity` if installed via pipx,
+#     or `& "$HOME\.aws-clarity\Scripts\aws-clarity.exe"` on Windows PowerShell)
+~/.aws-clarity/bin/aws-clarity doctor --profile my-profile
 
 # 4. Run a local read-only scan (prompts for pre-scan confirmation; 9 default services)
-aws-clarity scan --profile my-profile --output aws-clarity-report.json
+~/.aws-clarity/bin/aws-clarity scan --profile my-profile --output aws-clarity-report.json
 
 # Optional: include S3 bucket configuration checks (prompts for S3 request-cost consent)
-aws-clarity scan --profile my-profile --include-s3-checks --output aws-clarity-report.json
+~/.aws-clarity/bin/aws-clarity scan --profile my-profile --include-s3-checks --output aws-clarity-report.json
 ```
 
-Then open the AWS Clarity dashboard (or run `cd frontend && npm run dev` locally) and drop `aws-clarity-report.json`—you can even turn off your Wi-Fi before dropping the file—or click **Explore Live Demo** to inspect synthetic sample data with zero AWS credentials.
+*(Windows PowerShell virtual environment: from your download folder, run `py -m venv "$HOME\.aws-clarity"`, `& "$HOME\.aws-clarity\Scripts\pip.exe" install .\aws_clarity-1.1.0-py3-none-any.whl`, and `& "$HOME\.aws-clarity\Scripts\aws-clarity.exe" version`. See [Getting Started](./docs/GETTING_STARTED.md) for full Windows and CloudFormation role instructions.)*
+
+Then open the deployed AWS Clarity dashboard at **https://dmydkbmdw1lzr.cloudfront.net** (or run `cd frontend && npm run dev` locally for development) and drop `aws-clarity-report.json`—you can even turn off your Wi-Fi before dropping the file—or click **Live Demo** to inspect synthetic sample data with zero AWS credentials.
 
 ---
 

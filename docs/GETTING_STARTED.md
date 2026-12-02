@@ -14,49 +14,108 @@ AWS Clarity runs **locally on your computer** using your existing AWS CLI or IAM
 
 ## Prerequisites
 
-- **Python 3.10+** (macOS, Linux, or Windows)
-- **AWS CLI v2** configured with a profile or IAM Identity Center (`aws sso login`)
-- **Recommended:** a dedicated read-only IAM role or IAM Identity Center permission set (see [IAM Permissions](./IAM_PERMISSIONS.md) and `infra/aws-clarity-readonly-role.yaml`)
+Before installing the CLI, verify that your workstation has:
+
+- **Python 3.10 or newer** (macOS, Linux, or Windows)
+- **AWS CLI v2** (required for the documented AWS CLI profile and IAM Identity Center / `aws sso login` workflows)
+- **An existing authorized AWS CLI profile or IAM Identity Center session** — do **not** create permanent AWS access keys for AWS Clarity
+- **`pipx` is optional** and not universally installed — a built-in Python virtual environment (`venv`) is a fully supported alternative below
+- **Recommended:** a dedicated read-only IAM role or IAM Identity Center permission set (see [IAM Permissions](./IAM_PERMISSIONS.md) and the guided CloudFormation setup below for `infra/aws-clarity-readonly-role.yaml`)
+
+Check your prerequisites first:
+
+- **macOS / Linux:**
+  ```bash
+  python3 --version
+  aws --version
+  aws configure list-profiles
+  ```
+- **Windows (PowerShell):**
+  ```powershell
+  py --version
+  aws --version
+  aws configure list-profiles
+  ```
 
 ## 1. Install the Local Scanner
 
-### Option A — `pipx` (Recommended)
+Choose **one** installation method below. Installing from the published, checksummed **`v1.1.0`** release wheel is distinct from building locally from a Git source checkout:
+
+- **Published release wheel (`v1.1.0`):** Download `aws_clarity-1.1.0-py3-none-any.whl` and `SHA256SUMS.txt` from [GitHub Releases (`v1.1.0`)](https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.0), verify checksums (below), and run the install command from your download directory (for example, `cd ~/Downloads` on macOS/Linux or `Set-Location "$HOME\Downloads"` on Windows PowerShell).
+- **Source checkout:** Clone the repository, `cd aws-clarity`, and install from `.` to build from repository source.
+
+### Option A — macOS / Linux Virtual Environment (`venv` + `pip`, no `pipx` required)
+
+From a downloaded **`v1.1.0`** release wheel:
 
 ```bash
-git clone https://github.com/DavidDanso/aws-clarity.git
-cd aws-clarity
-pipx install .
+cd ~/Downloads
+python3 -m venv ~/.aws-clarity
+~/.aws-clarity/bin/pip install ./aws_clarity-1.1.0-py3-none-any.whl
+~/.aws-clarity/bin/aws-clarity version
 ```
 
-*(After downloading and verifying `aws_clarity-1.1.0-py3-none-any.whl` from GitHub Release `v1.1.0`: `pipx install ./aws_clarity-1.1.0-py3-none-any.whl`.)*
-
-### Option B — macOS / Linux Virtual Environment (`venv` + `pip`)
+Or from a Git source checkout:
 
 ```bash
 git clone https://github.com/DavidDanso/aws-clarity.git
 cd aws-clarity
 python3 -m venv ~/.aws-clarity
 ~/.aws-clarity/bin/pip install .
+~/.aws-clarity/bin/aws-clarity version
 ```
 
-### Option C — Windows PowerShell Virtual Environment
+### Option B — Windows PowerShell Virtual Environment (`venv` + `pip`, no `pipx` required)
+
+From a downloaded **`v1.1.0`** release wheel:
+
+```powershell
+Set-Location "$HOME\Downloads"
+py -m venv "$HOME\.aws-clarity"
+& "$HOME\.aws-clarity\Scripts\pip.exe" install .\aws_clarity-1.1.0-py3-none-any.whl
+& "$HOME\.aws-clarity\Scripts\aws-clarity.exe" version
+```
+
+Or from a Git source checkout:
 
 ```powershell
 git clone https://github.com/DavidDanso/aws-clarity.git
 cd aws-clarity
 py -m venv "$HOME\.aws-clarity"
 & "$HOME\.aws-clarity\Scripts\pip.exe" install .
+& "$HOME\.aws-clarity\Scripts\aws-clarity.exe" version
 ```
 
-Verify installation and CLI help:
+### Option C — `pipx` (Optional, if `pipx` is already installed)
+
+From a downloaded **`v1.1.0`** release wheel:
 
 ```bash
+cd ~/Downloads
+pipx install ./aws_clarity-1.1.0-py3-none-any.whl
 aws-clarity version
-# Expected: aws-clarity 1.1.0 (local-first, read-only, zero telemetry)
-
-aws-clarity --help
-aws-clarity scan --help
 ```
+
+Or from a Git source checkout:
+
+```bash
+git clone https://github.com/DavidDanso/aws-clarity.git
+cd aws-clarity
+pipx install .
+aws-clarity version
+```
+
+### Verify Your Installed Executable
+
+Each installation method places `aws-clarity` at a different path (virtual environments do not add `aws-clarity` to your global `PATH` unless activated):
+
+| Installation Method | Executable Command | Expected Version Output |
+| --- | --- | --- |
+| `pipx` (Optional) | `aws-clarity version` | `aws-clarity 1.1.0 (local-first, read-only, zero telemetry)` |
+| macOS / Linux (`venv`) | `~/.aws-clarity/bin/aws-clarity version` | `aws-clarity 1.1.0 (local-first, read-only, zero telemetry)` |
+| Windows PowerShell (`venv`) | `& "$HOME\.aws-clarity\Scripts\aws-clarity.exe" version` | `aws-clarity 1.1.0 (local-first, read-only, zero telemetry)` |
+
+Use that same executable path when running `doctor`, `scan`, and `policy` below (examples below write `aws-clarity` for brevity). You can also inspect CLI flags with `<executable> --help` and `<executable> scan --help`.
 
 ### Verify Before Installing (`v1.1.0`)
 
@@ -128,6 +187,22 @@ aws-clarity scan --profile my-readonly-profile --yes --include-s3-checks --confi
 
 ### Using a Customer-Owned Read-Only IAM Role (`infra/aws-clarity-readonly-role.yaml`)
 
+AWS Clarity never deploys resources into your AWS account automatically. Follow this guided walkthrough to deploy the customer-owned read-only role in your own commercial AWS account (`arn:aws:...`):
+
+#### Guided CloudFormation Deployment Steps
+
+1. **Download the template:** Download [`infra/aws-clarity-readonly-role.yaml`](../infra/aws-clarity-readonly-role.yaml) to your computer.
+2. **Open AWS CloudFormation:** Sign in to the AWS Console in your target commercial AWS account and open **CloudFormation → Create stack → With new resources (standard)**.
+3. **Upload the downloaded template:** Select **Upload a template file** and choose `aws-clarity-readonly-role.yaml`.
+4. **Configure `RoleName` (and `IncludeS3Checks`):** Keep the default `AWSClarityLocalReadOnlyRole` (or choose another name) and keep `IncludeS3Checks` set to `false` unless you plan to opt into S3 checks.
+5. **Provide `TrustedPrincipalArn`:** Enter the exact **IAM user ARN** (`arn:aws:iam::<account-id>:user/<name>`) or **IAM role ARN** (`arn:aws:iam::<account-id>:role/<name>`) that will assume this role locally.
+   - **Important for IAM Identity Center (SSO) and assumed-role users:** The STS assumed-role ARN returned by `aws sts get-caller-identity` (for example, `arn:aws:sts::123456789012:assumed-role/.../<session>`) is **not** itself the IAM principal ARN to paste into `TrustedPrincipalArn`. Do **not** manually invent or rewrite an ARN conversion from the STS ARN — open **IAM → Roles** in that AWS account (or run `aws iam list-roles`) and copy the exact underlying IAM Role ARN directly from IAM.
+   - **Account-root warning:** Account-root ARNs (`arn:aws:iam::123456789012:root`) remain accepted for backward compatibility, but in AWS IAM an account-root ARN **delegates trust to the entire AWS account**—not only the root user—allowing any IAM user or role in that account with `sts:AssumeRole` permission to assume the role.
+6. **Review optional `ExternalId`:** Leave blank unless your role's trust policy requires `sts:ExternalId` (optional; not a password or secret).
+7. **Review permissions and create the stack:** Confirm the template grants only the 28 default read-only actions (or +6 optional S3 metadata actions if `IncludeS3Checks=true`), acknowledge IAM resource creation, and create the stack.
+8. **Obtain the resulting IAM role ARN:** After stack status reaches `CREATE_COMPLETE`, open the stack's **Outputs** tab and copy `ReadOnlyRoleArn`.
+9. **Use the role ARN with the CLI:** Follow Option A (no MFA trust requirement) or Option B (MFA-protected role) below.
+
 #### A. Role without an MFA trust requirement (`--role-arn`)
 
 Use your normal AWS profile with `--role-arn` (no AWS Clarity central AWS account is involved; AWS Clarity currently supports the **standard commercial AWS partition (`aws`) only**—AWS GovCloud `aws-us-gov`, AWS China `aws-cn`, and isolated partitions are not supported in this release):
@@ -179,7 +254,11 @@ Reports are saved locally with owner-only `0600` file permissions on macOS/Linux
 
 You can turn off your Wi-Fi before dropping your report file. It works the same.
 
-1. Open the AWS Clarity dashboard (locally via `cd frontend && npm run dev`, or the deployed static site once updated).
+- **Canonical production website (CloudFront):** https://dmydkbmdw1lzr.cloudfront.net
+- **GitHub source repository:** https://github.com/DavidDanso/aws-clarity
+- **Local development (Vite):** `cd frontend && npm run dev`
+
+1. Open the deployed AWS Clarity dashboard at **https://dmydkbmdw1lzr.cloudfront.net** (or run `cd frontend && npm run dev` locally).
 2. Click **Choose Local Report File** (or drag and drop `aws-clarity-report.json`).
 3. Reports stay strictly in browser memory (never uploaded, never automatically saved in browser storage; closing the tab clears active state).
 4. After applying manual fixes in AWS, run `aws-clarity scan` again and click **Compare Scan** in the dashboard to review verified **Resolved**, **Unverified**, **New**, and **Unchanged** findings locally in memory.
