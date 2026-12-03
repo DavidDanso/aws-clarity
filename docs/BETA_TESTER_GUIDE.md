@@ -1,0 +1,270 @@
+# AWS Clarity — Controlled External Beta Tester Guide (`v1.1.1`)
+
+Thank you for helping evaluate **AWS Clarity `v1.1.1`** during our controlled external beta (initial cohort: 5–8 AWS practitioners).
+
+- **Production Dashboard (Static Website):** [https://dmydkbmdw1lzr.cloudfront.net](https://dmydkbmdw1lzr.cloudfront.net)
+- **Published Scanner Release (`v1.1.1`):** [https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.1](https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.1)
+- **Feedback Rubric & Template:** [docs/BETA_FEEDBACK.md](./BETA_FEEDBACK.md)
+
+> **Beta Testing Boundaries (Please Read First):**
+> - Start with a **sandbox or non-production commercial AWS account** when possible (production accounts are within AWS Clarity's intended scope, but we ask the first beta cohort to start conservatively).
+> - Use an **authorized read-only AWS identity** — never use AWS root credentials and never share credentials, secret keys, or raw private scan reports with AWS Clarity or its maintainer.
+> - Run the scanner **locally on your computer** and keep generated JSON reports **local**.
+> - Leave **optional S3 checks disabled initially** (the default scan uses zero-request-charge control-plane APIs only).
+> - Review reported **coverage and known limitations**, and **independently validate** findings before making any changes to your AWS environment.
+
+---
+
+## 1. What AWS Clarity Does — and Does Not Do
+
+### What AWS Clarity Does
+- **Local-first, read-only CLI scanner (`aws-clarity` `v1.1.1`):** Runs directly on your workstation using your existing AWS CLI profile, IAM Identity Center (AWS SSO) session, or customer-owned read-only IAM role. Every AWS API call is restricted by a client-layer allowlist ([`backend/api_guard.py`](../backend/api_guard.py)).
+- **Local JSON report generation:** Writes a local `aws-clarity-report/v1` JSON report to your machine (with owner-only `0600` permissions on POSIX systems and symlink-safe atomic file writes).
+- **Local-only browser dashboard:** Opens your local JSON report strictly in browser memory at [https://dmydkbmdw1lzr.cloudfront.net](https://dmydkbmdw1lzr.cloudfront.net), enforced by a strict Content Security Policy (`connect-src 'none'`).
+- **Interactive synthetic Live Demo:** Lets you explore the dashboard with clearly labelled synthetic data (`000000000000`) before connecting any AWS account.
+
+### What AWS Clarity Does NOT Do
+- **Never uploads scan reports** or transmits AWS account data to any backend server.
+- **Never accepts AWS access keys or credentials** through the website.
+- **Never modifies, stops, deletes, or provisions** customer AWS infrastructure.
+- **Never applies automatic fixes** — all remediation steps are manual and must be reviewed by you first.
+- **Never reads customer data payloads** (no S3 object contents or object listings, no RDS/DynamoDB rows, no Lambda source code, no CloudWatch log events).
+- **Is NOT a penetration test, compliance certification, or exhaustive guarantee:** AWS Clarity inspects only its supported v1 rules and available evidence. It does **not** guarantee detection of every misconfiguration in an AWS account and does not replace AWS security services or professional security assessments.
+
+---
+
+## 2. Supported AWS Partition, Services, and Known Limitations
+
+### Supported AWS Partition
+- **Standard commercial AWS partition (`aws`, `arn:aws:...`) only.**
+- AWS GovCloud (`aws-us-gov`), AWS China (`aws-cn`), and isolated partitions (`aws-iso`, `aws-eusc`) are **not supported** in `v1.1.1` and are rejected before scanning.
+
+### Supported Services (v1)
+AWS Clarity v1 inspects **10 core AWS services**, **17 resource types**, and **43 deterministic rules** (plus the `CT-000` account-level CloudTrail advisory):
+
+| Service | Default / Optional | Resource Types Checked |
+| --- | --- | --- |
+| **EC2** | Default (`$0` APIs) | EC2 Instances, Elastic IPs, Security Groups |
+| **VPC** | Default (`$0` APIs) | VPCs, Internet Gateways, NAT Gateways |
+| **EBS** | Default (`$0` APIs) | EBS Volumes, Self-Owned Snapshots |
+| **IAM** | Default (`$0` APIs) | IAM Roles, IAM Users |
+| **Lambda** | Default (`$0` APIs) | Lambda Functions |
+| **RDS** | Default (`$0` APIs) | RDS DB Instances |
+| **DynamoDB** | Default (`$0` APIs) | DynamoDB Tables |
+| **CloudWatch** | Default (`$0` APIs) | Metric Alarms, Log Groups |
+| **CloudTrail** | Default (`$0` APIs) | CloudTrail Trails |
+| **S3** | **Optional (`--include-s3-checks`)** | S3 Buckets (metadata only — no `s3:ListBucket` / `s3:GetObject`) |
+
+### Known Limitations to Keep in Mind
+- **Unsupported AWS services:** Services outside the 10 listed above (such as EKS, ECS, KMS, Route 53, CloudFront, API Gateway, SQS, SNS, Secrets Manager, and ElastiCache) are **not** inspected and are never marked healthy.
+- **IAM policy depth:** Inspects attached AWS-managed policy ARNs and inline policy documents, but intentionally does **not** call `iam:GetPolicyVersion`, `iam:ListGroupsForUser`, or `organizations:*` — so it cannot evaluate customer-managed policy document bodies, IAM group-inherited permissions, IAM permission boundaries, or AWS Organizations SCPs.
+- **Account-level S3 Public Access Block:** Evaluates bucket-level Block Public Access only; does not query `s3control:GetPublicAccessBlock`.
+- **CloudWatch alarm types:** Evaluates **metric alarms** only (composite alarms and log alarms are not assessed).
+- **CloudTrail Organizations & CloudTrail Lake:** Does not detect AWS Organizations management-account trails or CloudTrail Lake Event Data Stores; verify those separately before acting on `CT-000`.
+- **Scan time budget:** Default local scans use a 90-second budget; in large accounts or slow/unreachable regions, coverage is marked `INCOMPLETE` and you can scope runs with `--regions us-east-1,eu-west-1`.
+- **Security assurance disclosure:** AWS Clarity has undergone maintainer-led security hardening and automated testing, but has **not** undergone an independent third-party penetration test or formal certification.
+
+For the full rule catalog and coverage details, see [docs/SUPPORTED_SERVICES_AND_RULES.md](./SUPPORTED_SERVICES_AND_RULES.md).
+
+---
+
+## 3. System Prerequisites
+
+Verify these tools on your computer before installing:
+
+- **Python 3.10 or newer** (macOS, Linux, or Windows)
+- **AWS CLI v2** (for AWS CLI profiles and IAM Identity Center / `aws sso login`)
+- **An authorized read-only AWS CLI profile or SSO session** (do **not** create permanent AWS access keys for AWS Clarity)
+
+```bash
+# macOS / Linux
+python3 --version
+aws --version
+aws configure list-profiles
+```
+
+```powershell
+# Windows (PowerShell)
+py --version
+aws --version
+aws configure list-profiles
+```
+
+---
+
+## 4. Download, Verify Checksums & Provenance, and Install (`v1.1.1`)
+
+> **Distribution note:** `aws-clarity` `v1.1.1` is distributed via GitHub Releases (not PyPI). Do not install `v1.0.0`, which predates the read-only API allowlist, root-account refusal, and pre-scan confirmation.
+
+### Step 4.1 — Download `v1.1.1` Release Assets
+Download `aws_clarity-1.1.1-py3-none-any.whl` and `SHA256SUMS.txt` from the [GitHub Release `v1.1.1`](https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.1):
+
+- **Wheel:** `https://github.com/DavidDanso/aws-clarity/releases/download/v1.1.1/aws_clarity-1.1.1-py3-none-any.whl`
+- **SHA-256 Manifest:** `https://github.com/DavidDanso/aws-clarity/releases/download/v1.1.1/SHA256SUMS.txt`
+
+### Step 4.2 — Verify SHA-256 Checksum and Build Provenance
+Before installing, verify download integrity against `SHA256SUMS.txt`:
+
+- **macOS:**
+  ```bash
+  cd ~/Downloads
+  shasum -a 256 -c SHA256SUMS.txt --ignore-missing
+  ```
+- **Linux:**
+  ```bash
+  cd ~/Downloads
+  sha256sum -c SHA256SUMS.txt --ignore-missing
+  ```
+- **Windows (PowerShell):**
+  ```powershell
+  Set-Location "$HOME\Downloads"
+  (Get-FileHash .\aws_clarity-1.1.1-py3-none-any.whl -Algorithm SHA256).Hash.ToLower()
+  Get-Content .\SHA256SUMS.txt
+  ```
+  Confirm the 64-character digest matches `5be983249c1675e4459b049d055385ecf058966b07ac1a0005f848b1b7816fa8`.
+
+- **Optional cryptographic provenance check (if GitHub CLI `gh` is installed):**
+  ```bash
+  gh attestation verify aws_clarity-1.1.1-py3-none-any.whl --repo DavidDanso/aws-clarity
+  ```
+  *(A SHA-256 checksum verifies download integrity against the release manifest; `gh attestation verify` verifies GitHub Actions SLSA build provenance tied to tag `v1.1.1`.)*
+
+### Step 4.3 — Install in an Isolated Virtual Environment
+
+- **macOS / Linux (`venv`, no `pipx` required):**
+  ```bash
+  cd ~/Downloads
+  python3 -m venv ~/.aws-clarity
+  ~/.aws-clarity/bin/pip install ./aws_clarity-1.1.1-py3-none-any.whl
+  ~/.aws-clarity/bin/aws-clarity --version
+  ```
+- **Windows PowerShell (`venv`, no `pipx` required):**
+  ```powershell
+  Set-Location "$HOME\Downloads"
+  py -m venv "$HOME\.aws-clarity"
+  & "$HOME\.aws-clarity\Scripts\pip.exe" install .\aws_clarity-1.1.1-py3-none-any.whl
+  & "$HOME\.aws-clarity\Scripts\aws-clarity.exe" --version
+  ```
+- **Optional `pipx` (if already installed):**
+  ```bash
+  cd ~/Downloads
+  pipx install ./aws_clarity-1.1.1-py3-none-any.whl
+  aws-clarity --version
+  ```
+
+Expected version output:
+```text
+aws-clarity 1.1.1 (local-first, read-only, zero telemetry)
+```
+
+*(Examples below write `aws-clarity` for brevity; substitute `~/.aws-clarity/bin/aws-clarity` or `& "$HOME\.aws-clarity\Scripts\aws-clarity.exe"` if you used `venv`.)*
+
+---
+
+## 5. Authenticate Using an Authorized Read-Only Identity
+
+Choose the authentication option that fits your AWS setup:
+
+1. **Existing read-only IAM Identity Center (AWS SSO) or AWS CLI profile (simplest):**
+   ```bash
+   aws sso login --profile my-readonly-profile
+   aws sts get-caller-identity --profile my-readonly-profile
+   ```
+2. **Dedicated customer-owned least-privilege read-only IAM role (recommended for strict least privilege):**
+   - Inspect the exact 28 default read-only actions via `aws-clarity policy --zero-cost-only` or review [docs/IAM_PERMISSIONS.md](./IAM_PERMISSIONS.md).
+   - Optionally deploy [`infra/aws-clarity-readonly-role.yaml`](../infra/aws-clarity-readonly-role.yaml) in your own target commercial AWS account using an **exact IAM user ARN or IAM role ARN** as `TrustedPrincipalArn` (leave `IncludeS3Checks=false` initially).
+   - Assume it locally with `--role-arn`:
+     ```bash
+     aws-clarity doctor --profile my-source-profile --role-arn arn:aws:iam::123456789012:role/AWSClarityLocalReadOnlyRole
+     ```
+   - If your role's trust policy requires `sts:ExternalId`, pass `--external-id <value>`. (`ExternalId` is an optional confused-deputy control, not a password or secret.)
+   - **If your role requires MFA (`aws:MultiFactorAuthPresent = true`):** Configure a shared-config role profile in `~/.aws/config` (`source_profile`, `role_arn`, `mfa_serial`, optional `external_id`) and run `aws-clarity` with `--profile <mfa-role-profile>` **without** `--role-arn`.
+
+> **Root account protection:** `aws-clarity` refuses to run with AWS account root credentials by default. Also note that role names containing `ReadOnly` do not prove effective permissions (SCPs, permission boundaries, and attached policies determine actual access).
+
+---
+
+## 6. Run `doctor`, Run a Default Scan, and Generate a Local Report
+
+### Step 6.1 — Run `doctor` Diagnostics First
+Verify your identity, commercial partition, enabled regions, and read-only permissions before scanning:
+
+```bash
+aws-clarity doctor --profile my-readonly-profile
+```
+
+Review the output for missing permissions, expired SSO sessions, or network/region reachability issues.
+
+### Step 6.2 — Run a Default Zero-Request-Charge Scan
+Run the default scan (9 zero-request-charge services; S3 intentionally skipped as `SKIPPED_OPTIONAL`):
+
+```bash
+aws-clarity scan --profile my-readonly-profile --output aws-clarity-report.json
+```
+
+*(Tip: To test a single region quickly first, add `--regions us-east-1` or `--regions eu-west-1`.)*
+
+Before calling any service collectors, `aws-clarity scan` prints a **pre-scan confirmation** showing your masked account ID, masked caller ARN, credential source, target regions, service scope, what is/isn't collected, and AWS API cost profile. Type `y` to proceed (or cancel cleanly with `n`).
+
+When complete, `aws-clarity-report.json` is written locally (`mode 0600` on macOS/Linux) and is **never uploaded anywhere**.
+
+---
+
+## 7. Import the Report Locally & Interpret Results
+
+1. Open [https://dmydkbmdw1lzr.cloudfront.net](https://dmydkbmdw1lzr.cloudfront.net) in a modern browser.
+2. Click **I already have a report** (or navigate to **Step 03 — Import**).
+3. Select your local `aws-clarity-report.json` file.
+4. *(Optional verification)* Open your browser's **DevTools → Network** tab before importing to verify that **zero outbound network requests** occur when importing and navigating the dashboard.
+
+### Interpreting Findings
+- **Severities:**
+  - `CRITICAL` (`-10` pts): High-priority exposures (for example, unrestricted SSH/RDP/DB ports, public RDS, IAM users without MFA, wildcard admin policies, stopped CloudTrail).
+  - `WARNING` (`-4` pts): Important hygiene and defense-in-depth gaps (for example, IMDSv2 not enforced, unencrypted EBS, deprecated Lambda runtimes, old access keys, Log Groups with never-expire retention).
+  - `UNUSED` (`-1` pt): Likely cost waste (unassociated Elastic IPs, detached Internet Gateways, unattached EBS volumes).
+  - `INFO` (`0` pts): Non-penalizing review notes for configurations that are often legitimate.
+- **Inspect evidence before acting:** Click any finding row to open the Detail Drawer (`What was found`, `Evidence`, `Impact`, `Fix steps`, and `How to verify`). Treat remediation steps as engineering guidance to validate against your architecture—not blind automated instructions.
+
+### Interpreting Incomplete Coverage
+- AWS Clarity separates **coverage** from **findings** so gaps are never disguised as healthy results.
+- If **any** mandatory region, service, or rule check fails (for example, due to an unreachable opt-in region or `AccessDenied`), the assessment status is **`INCOMPLETE`** and the numeric health score is **withheld** (`"Health score unavailable — assessment incomplete"`).
+- Click **See incomplete regions & details →** to inspect the exact failed region/service and required IAM action.
+- Services marked **`SKIPPED_OPTIONAL`** (such as S3 during a default scan) are never counted as healthy or passed.
+
+---
+
+## 8. Optional S3 Checks and Cost Warning
+
+By default, S3 checks are **disabled** so scans make **zero** billable AWS API requests.
+
+If you later choose to evaluate S3 bucket configuration (`S3-002` through `S3-005`), opt in explicitly:
+
+```bash
+aws-clarity scan --profile my-readonly-profile --include-s3-checks --output aws-clarity-report.json
+```
+
+- **Exact API calls:** `1 × s3:ListAllMyBuckets` (LIST) plus `5 × GetBucket*` metadata calls per bucket (`GetBucketLocation`, `GetBucketPolicyStatus`, `GetBucketAcl`, `GetEncryptionConfiguration`, `GetBucketPublicAccessBlock`). Never calls `s3:ListBucket` or `s3:GetObject`.
+- **Possible AWS request charges:** Outside an account's 12-month S3 Free Tier (2,000 LIST / 20,000 GET requests/month), standard AWS list pricing is `$0.005 / 1,000 LIST` and `$0.0004 / 1,000 GET` requests (for example, `~$0.00004` for 20 buckets). The CLI prompts for explicit confirmation before running S3 checks.
+
+---
+
+## 9. Privacy & Credential Handling Summary
+
+- **No backend / no telemetry:** The static website enforces `Content-Security-Policy: ... connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`.
+- **In-memory processing:** Imported JSON reports are parsed strictly in browser memory and never persisted to remote servers.
+- **Credential isolation:** Temporary STS credentials from `--role-arn` live only in CLI process memory, never on disk; terminal output masks 12-digit account IDs (`********1234`) and scrubs secret/token patterns from error messages.
+- **Your local report file:** Treat `aws-clarity-report.json` as sensitive internal infrastructure metadata. Delete it locally when you are finished reviewing it, and **never** attach raw private reports to GitHub issues or feedback messages.
+
+See [docs/SECURITY_AND_PRIVACY.md](./SECURITY_AND_PRIVACY.md) and [docs/AUDIT.md](./AUDIT.md) for full verification details.
+
+---
+
+## 10. Troubleshooting, Bug Reporting & Feedback
+
+- **Common issues & fixes:** [docs/TROUBLESHOOTING.md](./TROUBLESHOOTING.md)
+- **Structured beta feedback:** Follow [docs/BETA_FEEDBACK.md](./BETA_FEEDBACK.md)
+- **Bug reports (sanitized only):** [Open a Bug Report on GitHub](https://github.com/DavidDanso/aws-clarity/issues/new?template=bug_report.md)
+- **Feature requests:** [Open a Feature Request on GitHub](https://github.com/DavidDanso/aws-clarity/issues/new?template=feature_request.md)
+- **Security vulnerabilities (private):** [Report a Security Advisory](https://github.com/DavidDanso/aws-clarity/security/advisories/new)
+
+> **Never share** AWS access keys, secret keys, session tokens, full 12-digit AWS account IDs, or raw private scan reports in any feedback channel or GitHub issue.
