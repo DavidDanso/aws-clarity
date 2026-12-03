@@ -10,8 +10,10 @@ Usage:
 """
 
 import argparse
+import errno
 import json
 import os
+import secrets
 import stat
 import sys
 
@@ -33,21 +35,340 @@ from local_engine import (
 from utils import redact_credential_strings
 
 
-def _write_secure_json(path: str, payload: dict, pretty: bool = True) -> None:
-    """Write report JSON locally with owner-only permissions (0600 on POSIX; user ACLs on Windows)."""
-    text = json.dumps(payload, default=str, indent=2 if pretty else None) + "\n"
-    parent = os.path.dirname(os.path.abspath(path))
-    if parent:
-        os.makedirs(parent, exist_ok=True)
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
-    fd = os.open(path, flags, 0o600)
-    if os.name == "posix":
+def _supports_posix_dir_fd() -> bool:
+    """Return True on POSIX platforms supporting dir_fd pinning for open/stat/unlink (Linux & macOS)."""
+    return (
+        os.name == "posix"
+        and hasattr(os, "O_DIRECTORY")
+        and os.open in os.supports_dir_fd
+        and os.stat in os.supports_dir_fd
+        and os.stat in os.supports_follow_symlinks
+        and os.unlink in os.supports_dir_fd
+    )
+
+
+def _supports_replace_dir_fd() -> bool:
+    """Return True when atomic os.replace also supports src_dir_fd/dst_dir_fd (e.g., Linux)."""
+    return _supports_posix_dir_fd() and os.replace in os.supports_dir_fd
+
+
+def _validate_output_path_syntax(path: str) -> tuple[str, str, str]:
+    """Validate output path syntax and return `(abs_path, parent_dir, base_name)`."""
+    if not isinstance(path, str) or not path.strip():
+        raise ValueError("Output file path must be a non-empty regular file path.")
+    if "\x00" in path:
+        raise ValueError("Output file path contains an invalid NUL byte.")
+    if path.endswith(os.sep) or (os.altsep and path.endswith(os.altsep)):
+        raise IsADirectoryError(f"Output path '{path}' ends with a directory separator; specify a regular file path.")
+    abs_path = os.path.abspath(path)
+    parent_dir = os.path.dirname(abs_path)
+    base_name = os.path.basename(abs_path)
+    if not parent_dir or base_name in ("", ".", ".."):
+        raise ValueError(f"Output path '{path}' must reference a regular file name.")
+    return abs_path, parent_dir, base_name
+
+
+_WINDOWS_LINK_REPARSE_TAGS = frozenset({
+    getattr(stat, "IO_REPARSE_TAG_SYMLINK", 0xA000000C),
+    getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", 0xA0000003),
+})
+
+_DARWIN_OS_ROOT_SYMLINKS = {
+    "/tmp": ("private/tmp", "/private/tmp"),
+    "/var": ("private/var", "/private/var"),
+    "/etc": ("private/etc", "/private/etc"),
+}
+
+
+def _resolve_allowed_darwin_root_symlink(comp: str, st: os.stat_result) -> str | None:
+    """Allow only macOS's root-owned immutable OS compatibility symlinks (/tmp, /var, /etc)."""
+    if sys.platform != "darwin":
+        return None
+    expected = _DARWIN_OS_ROOT_SYMLINKS.get(comp)
+    if expected is None or getattr(st, "st_uid", None) != 0:
+        return None
+    expected_link_target, canonical_dir = expected
+    try:
+        if os.readlink(comp) != expected_link_target:
+            return None
+        for check_path in ("/private", canonical_dir):
+            cst = os.lstat(check_path)
+            if stat.S_ISLNK(cst.st_mode) or not stat.S_ISDIR(cst.st_mode):
+                return None
+    except OSError:
+        return None
+    return canonical_dir
+
+
+def _validate_directory_component(comp: str, st: os.stat_result, display_path: str) -> str:
+    """Validate an existing ancestor component is a real directory (not a symlink or NTFS junction)."""
+    reparse_tag = getattr(st, "st_reparse_tag", 0)
+    if stat.S_ISLNK(st.st_mode) or reparse_tag in _WINDOWS_LINK_REPARSE_TAGS:
+        canonical = _resolve_allowed_darwin_root_symlink(comp, st)
+        if canonical is not None:
+            return canonical
+        raise PermissionError(
+            f"Refusing to write to '{display_path}': parent path component '{comp}' is a symbolic link or junction."
+        )
+    if not stat.S_ISDIR(st.st_mode):
+        raise NotADirectoryError(
+            f"Output parent path component '{comp}' for '{display_path}' is not a directory."
+        )
+    return comp
+
+
+def _validate_and_prepare_parent_dir(
+    parent_dir: str,
+    display_path: str,
+    *,
+    allow_mkdir: bool,
+) -> tuple[str, bool]:
+    """Walk ancestor directories without following symlinks/junctions; optionally mkdir missing leaves (0700).
+
+    Returns `(safe_parent_dir, exists)`. On macOS, verified root-owned OS compatibility
+    symlinks (`/tmp`, `/var`, `/etc` -> `/private/...`) are normalized to `/private/...` so
+    that opening the directory descriptor with `O_NOFOLLOW` succeeds cleanly on standard
+    macOS paths while still rejecting any user-controlled symlinked parent or ancestor.
+    """
+    drive, tail = os.path.splitdrive(parent_dir)
+    seps = os.sep + (os.altsep or "")
+    if tail and tail[0] in seps:
+        anchor = drive + os.sep
+        remainder = tail.lstrip(seps)
+    else:
+        anchor = drive or os.sep
+        remainder = tail
+
+    normalized_remainder = remainder.replace(os.altsep, os.sep) if os.altsep else remainder
+    parts = [part for part in normalized_remainder.split(os.sep) if part]
+
+    anchor_st = os.lstat(anchor)
+    current = _validate_directory_component(anchor, anchor_st, display_path)
+
+    for idx, part in enumerate(parts):
+        candidate = os.path.join(current, part)
         try:
-            os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
-        except OSError:
-            pass
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(text)
+            st = os.lstat(candidate)
+        except FileNotFoundError:
+            if not allow_mkdir:
+                remaining = os.path.join(candidate, *parts[idx + 1 :]) if idx + 1 < len(parts) else candidate
+                return remaining, False
+            try:
+                os.mkdir(candidate, 0o700)
+            except FileExistsError:
+                pass
+            st = os.lstat(candidate)
+        current = _validate_directory_component(candidate, st, display_path)
+
+    return current, True
+
+
+def _lstat_entry(target_name: str, *, dir_fd: int | None = None) -> os.stat_result:
+    """Stat an entry without following symlinks, using dir_fd on Linux and macOS."""
+    if dir_fd is not None:
+        return os.stat(target_name, dir_fd=dir_fd, follow_symlinks=False)
+    return os.lstat(target_name)
+
+
+def _validate_target_stat(st: os.stat_result, display_path: str) -> None:
+    """Reject symbolic links, NTFS junctions, directories, and non-regular files."""
+    reparse_tag = getattr(st, "st_reparse_tag", 0)
+    if stat.S_ISLNK(st.st_mode) or reparse_tag in _WINDOWS_LINK_REPARSE_TAGS:
+        raise PermissionError(
+            f"Refusing to write to symbolic link '{display_path}'. Specify a regular file path instead."
+        )
+    if stat.S_ISDIR(st.st_mode):
+        raise IsADirectoryError(
+            f"Output path '{display_path}' is a directory; specify a regular file path."
+        )
+    if not stat.S_ISREG(st.st_mode):
+        raise OSError(
+            f"Refusing to write to non-regular file '{display_path}'; specify a regular file path."
+        )
+
+
+def _check_existing_target(target_name: str, display_path: str, *, dir_fd: int | None = None) -> None:
+    """Inspect existing leaf target without following symlinks and reject unsafe targets."""
+    try:
+        st = _lstat_entry(target_name, dir_fd=dir_fd)
+    except FileNotFoundError:
+        return
+    _validate_target_stat(st, display_path)
+
+
+def _preflight_output_target(path: str) -> None:
+    """Fail fast on syntactically invalid paths, symlinked parents, or unsafe existing targets without creating files."""
+    _, parent_dir, base_name = _validate_output_path_syntax(path)
+    safe_parent_dir, parent_exists = _validate_and_prepare_parent_dir(
+        parent_dir,
+        path,
+        allow_mkdir=False,
+    )
+    if parent_exists:
+        _check_existing_target(os.path.join(safe_parent_dir, base_name), path)
+
+
+def _open_unique_temp_file(
+    parent_dir: str,
+    mode: int,
+    *,
+    dir_fd: int | None = None,
+) -> tuple[str, int]:
+    """Open a new, unpredictable, owner-only temp file with O_CREAT|O_EXCL (+ O_NOFOLLOW when supported)."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    if hasattr(os, "O_CLOEXEC"):
+        flags |= os.O_CLOEXEC
+    if hasattr(os, "O_BINARY"):
+        flags |= os.O_BINARY
+
+    for _ in range(8):
+        tmp_name = f".aws-clarity-{secrets.token_hex(12)}.tmp"
+        open_target = tmp_name if dir_fd is not None else os.path.join(parent_dir, tmp_name)
+        try:
+            fd = (
+                os.open(open_target, flags, mode, dir_fd=dir_fd)
+                if dir_fd is not None
+                else os.open(open_target, flags, mode)
+            )
+            return open_target, fd
+        except FileExistsError:
+            continue
+    raise OSError("Could not allocate a unique temporary output file after multiple attempts.")
+
+
+def _write_temp_fd_and_sync(fd: int, text: str, mode: int) -> None:
+    """Verify regular-file FD, enforce FD-based permissions on POSIX, write, flush, and fsync."""
+    fd_owned_by_fh = False
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError("Temporary output descriptor is not a regular file.")
+        if os.name == "posix" and hasattr(os, "fchmod"):
+            os.fchmod(fd, mode)
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fd_owned_by_fh = True
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+    finally:
+        if not fd_owned_by_fh:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
+def _write_secure_text(path: str, text: str, *, mode: int = 0o600) -> None:
+    """Atomically write UTF-8 text to a regular file without following symlinks.
+
+    Security properties:
+    - Walks and validates every parent/ancestor directory component without following symlinks
+      or NTFS junctions, creating missing subdirectories component-by-component with `0700`.
+    - Refuses existing symlinks (including dangling symlinks), NTFS link reparse points,
+      directories, and non-regular files.
+    - Pins parent directory operations via `dir_fd` opened with `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC`
+      on both Linux and macOS.
+    - Creates an unpredictable CSPRNG-named temporary file in the same directory using
+      `O_CREAT | O_EXCL` (+ `O_NOFOLLOW` and `O_CLOEXEC` where supported).
+    - Enforces owner-only permissions (`0600`) via `os.fchmod(fd, mode)` on the open file
+      descriptor on POSIX (eliminating pathname-based `chmod` TOCTOU races and never silently
+      ignoring permission failures).
+    - Flushes and `fsync`s before atomic `os.replace` (using `src_dir_fd`/`dst_dir_fd` on Linux,
+      and pinned-inode re-verification immediately before `os.replace` on macOS), and unlinks
+      the temporary file on any error.
+    """
+    _, parent_dir, base_name = _validate_output_path_syntax(path)
+    safe_parent_dir, _ = _validate_and_prepare_parent_dir(
+        parent_dir,
+        path,
+        allow_mkdir=True,
+    )
+
+    if _supports_posix_dir_fd():
+        dir_flags = (
+            os.O_RDONLY
+            | os.O_DIRECTORY
+            | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_CLOEXEC", 0)
+        )
+        try:
+            dir_fd = os.open(safe_parent_dir, dir_flags)
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise PermissionError(
+                    f"Refusing to write to '{path}': parent directory '{safe_parent_dir}' is a symbolic link."
+                ) from exc
+            if exc.errno == errno.ENOTDIR:
+                try:
+                    if stat.S_ISLNK(os.lstat(safe_parent_dir).st_mode):
+                        raise PermissionError(
+                            f"Refusing to write to '{path}': parent directory '{safe_parent_dir}' is a symbolic link."
+                        ) from exc
+                except OSError:
+                    pass
+            raise
+        try:
+            pinned_dir_stat = os.fstat(dir_fd)
+            _check_existing_target(base_name, path, dir_fd=dir_fd)
+            tmp_name, fd = _open_unique_temp_file(safe_parent_dir, mode, dir_fd=dir_fd)
+            replaced = False
+            try:
+                _write_temp_fd_and_sync(fd, text, mode)
+                _check_existing_target(base_name, path, dir_fd=dir_fd)
+                if _supports_replace_dir_fd():
+                    os.replace(tmp_name, base_name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+                else:
+                    # macOS: dir_fd pins open/stat/unlink, while os.replace takes paths;
+                    # re-validate the parent chain and verify the pinned directory inode is unchanged.
+                    _validate_and_prepare_parent_dir(safe_parent_dir, path, allow_mkdir=False)
+                    cur_dir_stat = os.lstat(safe_parent_dir)
+                    if (cur_dir_stat.st_dev, cur_dir_stat.st_ino) != (
+                        pinned_dir_stat.st_dev,
+                        pinned_dir_stat.st_ino,
+                    ):
+                        raise PermissionError(
+                            f"Refusing to replace output file '{path}': parent directory changed during write."
+                        )
+                    os.replace(
+                        os.path.join(safe_parent_dir, tmp_name),
+                        os.path.join(safe_parent_dir, base_name),
+                    )
+                replaced = True
+            finally:
+                if not replaced:
+                    try:
+                        os.unlink(tmp_name, dir_fd=dir_fd)
+                    except OSError:
+                        pass
+        finally:
+            os.close(dir_fd)
+        return
+
+    # Cross-platform fallback (e.g., Windows where dir_fd / O_NOFOLLOW / fchmod are unavailable)
+    safe_abs_path = os.path.join(safe_parent_dir, base_name)
+    _check_existing_target(safe_abs_path, path)
+    tmp_path, fd = _open_unique_temp_file(safe_parent_dir, mode)
+    replaced = False
+    try:
+        _write_temp_fd_and_sync(fd, text, mode)
+        _validate_and_prepare_parent_dir(safe_parent_dir, path, allow_mkdir=False)
+        _check_existing_target(safe_abs_path, path)
+        os.replace(tmp_path, safe_abs_path)
+        replaced = True
+    finally:
+        if not replaced:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+
+def _write_secure_json(path: str, payload: dict, pretty: bool = True) -> None:
+    """Serialize and atomically write report JSON with owner-only permissions (0600 on POSIX)."""
+    text = json.dumps(payload, default=str, indent=2 if pretty else None) + "\n"
+    _write_secure_text(path, text, mode=0o600)
 
 
 def _prompt_s3_consent(confirm_flag: bool) -> bool:
@@ -404,6 +725,13 @@ def cmd_scan(args: argparse.Namespace) -> int:
         print(f"Error: {auth_err}", file=sys.stderr)
         return 2
 
+    if args.output != "-":
+        try:
+            _preflight_output_target(args.output)
+        except (OSError, ValueError) as exc:
+            print(f"Error: {redact_credential_strings(str(exc))}", file=sys.stderr)
+            return 1
+
     include_s3 = bool(args.include_s3_checks)
     s3_confirmed = False
     if include_s3:
@@ -475,7 +803,11 @@ def cmd_scan(args: argparse.Namespace) -> int:
         print(json.dumps(report, default=str, indent=2 if not args.compact else None))
     else:
         print(f"  Writing local report to {output_path}...", file=sys.stderr)
-        _write_secure_json(output_path, report, pretty=not args.compact)
+        try:
+            _write_secure_json(output_path, report, pretty=not args.compact)
+        except (OSError, ValueError) as exc:
+            print(f"Error: Failed to write local report safely: {redact_credential_strings(str(exc))}", file=sys.stderr)
+            return 1
         _print_final_scan_summary(report, output_path, include_s3=include_s3)
 
     return 0
@@ -484,9 +816,12 @@ def cmd_scan(args: argparse.Namespace) -> int:
 def cmd_policy(args: argparse.Namespace) -> int:
     doc = build_policy_document(include_s3=not args.zero_cost_only)
     text = json.dumps(doc, indent=2) + "\n"
-    if args.output:
-        with open(args.output, "w", encoding="utf-8") as fh:
-            fh.write(text)
+    if args.output is not None:
+        try:
+            _write_secure_text(args.output, text, mode=0o600)
+        except (OSError, ValueError) as exc:
+            print(f"Error: Failed to write IAM policy safely: {redact_credential_strings(str(exc))}", file=sys.stderr)
+            return 1
         print(f"Wrote read-only IAM policy ({len(doc['Statement'][0]['Action'])} actions) to {args.output}", file=sys.stderr)
     else:
         sys.stdout.write(text)
