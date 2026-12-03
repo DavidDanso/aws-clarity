@@ -3,6 +3,26 @@
 All notable changes to AWS Clarity are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.1.1] — 2026-12-03
+
+### Report Integrity, Coverage & Privacy
+- Enforced strict `aws-clarity-report/v1` schema validation in the frontend importer, rejecting missing or unrecognized/future report schema versions while keeping `aws-clarity-report/v1` backwards-compatible.
+- Fixed dashboard coverage summary calculation (`coverageSummary.js`) to validate against the canonical 10-service catalogue so incomplete or truncated service metadata is never displayed as complete.
+- Masked IAM Access Key IDs (`AKIA************XXXX`) across collector output, findings, and JSON reports rather than storing full 20-character Access Key IDs, and clarified `Name`-tag collection disclosures in CLI confirmation and documentation.
+- Enforced commercial AWS partition (`aws`) scope consistently across CLI validation, frontend validation, and the customer CloudFormation role template (`infra/aws-clarity-readonly-role.yaml`).
+
+### Onboarding, CLI Diagnostics & Reliability
+- Added AWS CLI v2 prerequisite checks, `venv`-first installation guidance (with `pipx` clearly optional), guided CloudFormation read-only role walkthroughs distinguishing STS assumed-role ARNs from IAM Role ARNs, and canonical CloudFront dashboard references (`https://dmydkbmdw1lzr.cloudfront.net`).
+- Expanded `aws-clarity doctor` to probe all 34 allowlisted read-only actions (28 default + 6 optional S3) with distinct `PASSED`, `MISSING`, `UNAVAILABLE`, `NOT_TESTED`, and `SKIPPED_OPTIONAL` classifications so network/throttling errors are not misreported as missing IAM permissions.
+- Added proxy-aware (`HTTPS_PROXY` / `NO_PROXY`) dual-stack IPv4/IPv6 endpoint probing with bounded DNS timeouts, transient retry handling for non-permission errors, and clearer MFA/SSO assume-role error guidance.
+
+### Local File-Write Security & Release Packaging
+- Hardened `_write_secure_json()`, `_write_secure_text()`, `cmd_scan --output`, and `cmd_policy --output` against leaf and parent-directory symlinks, Windows NTFS symlinks/junctions, non-regular files, and TOCTOU races using component-wise directory validation, `dir_fd` pinning with `O_DIRECTORY | O_NOFOLLOW` on Linux and macOS, CSPRNG `O_CREAT | O_EXCL` temp files, descriptor-based `os.fchmod(fd, 0o600)`, `fsync`, and atomic `os.replace`.
+- Added top-level `aws-clarity --version` / `-V` CLI flags matching `aws-clarity version`.
+- Suppressed macOS AppleDouble (`._*`) metadata files in standalone local release tarballs (`COPYFILE_DISABLE=1`) and marked legacy migration and `v1.1.0` pre-release preparation docs clearly as historical archives.
+
+---
+
 ## [1.1.0] — 2026-11-26 (Published Tag `v1.1.0`)
 
 ### Versioning Rationale (`1.0.0` → `1.1.0`)

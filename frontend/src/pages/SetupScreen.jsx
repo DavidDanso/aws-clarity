@@ -17,7 +17,7 @@ import {
 import { downloadLocalFile } from "../utils/reportSanitizer";
 import TrustModal from "../components/TrustModal";
 
-const RELEASE_VERSION = "1.1.0";
+const RELEASE_VERSION = "1.1.1";
 const RELEASE_WHEEL_FILE = `aws_clarity-${RELEASE_VERSION}-py3-none-any.whl`;
 const RELEASE_TAG_URL = `https://github.com/DavidDanso/aws-clarity/releases/tag/v${RELEASE_VERSION}`;
 const REPO_CLONE_URL = "https://github.com/DavidDanso/aws-clarity.git";

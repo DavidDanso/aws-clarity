@@ -2,15 +2,15 @@
 
 AWS Clarity runs **locally on your computer** using your existing AWS CLI or IAM Identity Center (AWS SSO) credentials. Your AWS credentials and account inventory never leave your environment.
 
-> **Published release (`v1.1.0`):** The hardened **`v1.1.0`** scanner package (`aws-clarity` `1.1.0` — `aws_clarity-1.1.0-py3-none-any.whl`, `aws_clarity-1.1.0.tar.gz`, `aws-clarity-local-1.1.0.tar.gz`, `SHA256SUMS.txt` with GitHub Actions SLSA build provenance) is published on [GitHub Releases (`v1.1.0`)](https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.0). Avoid the older `v1.0.0` release, which predates the read-only API allowlist, root-account block, and pre-scan confirmation. (`aws-clarity` is distributed via GitHub Releases and source checkout, not PyPI.)
+> **Published release (`v1.1.1`):** The hardened **`v1.1.1`** scanner package (`aws-clarity` `1.1.1` — `aws_clarity-1.1.1-py3-none-any.whl`, `aws_clarity-1.1.1.tar.gz`, `aws-clarity-local-1.1.1.tar.gz`, `SHA256SUMS.txt` with GitHub Actions SLSA build provenance) is published on [GitHub Releases (`v1.1.1`)](https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.1). Avoid the older `v1.0.0` release, which predates the read-only API allowlist, root-account block, and pre-scan confirmation. (`aws-clarity` is distributed via GitHub Releases and source checkout, not PyPI.)
 
-### Published `v1.1.0` Release Assets
+### Published `v1.1.1` Release Assets
 
-- **Release Page:** https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.0
-- **Wheel Asset:** https://github.com/DavidDanso/aws-clarity/releases/download/v1.1.0/aws_clarity-1.1.0-py3-none-any.whl
-- **Source Distribution:** https://github.com/DavidDanso/aws-clarity/releases/download/v1.1.0/aws_clarity-1.1.0.tar.gz
-- **Standalone Source Tarball:** https://github.com/DavidDanso/aws-clarity/releases/download/v1.1.0/aws-clarity-local-1.1.0.tar.gz
-- **SHA-256 Manifest:** https://github.com/DavidDanso/aws-clarity/releases/download/v1.1.0/SHA256SUMS.txt
+- **Release Page:** https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.1
+- **Wheel Asset:** https://github.com/DavidDanso/aws-clarity/releases/download/v1.1.1/aws_clarity-1.1.1-py3-none-any.whl
+- **Source Distribution:** https://github.com/DavidDanso/aws-clarity/releases/download/v1.1.1/aws_clarity-1.1.1.tar.gz
+- **Standalone Source Tarball:** https://github.com/DavidDanso/aws-clarity/releases/download/v1.1.1/aws-clarity-local-1.1.1.tar.gz
+- **SHA-256 Manifest:** https://github.com/DavidDanso/aws-clarity/releases/download/v1.1.1/SHA256SUMS.txt
 
 ## Prerequisites
 
@@ -39,19 +39,19 @@ Check your prerequisites first:
 
 ## 1. Install the Local Scanner
 
-Choose **one** installation method below. Installing from the published, checksummed **`v1.1.0`** release wheel is distinct from building locally from a Git source checkout:
+Choose **one** installation method below. Installing from the published, checksummed **`v1.1.1`** release wheel is distinct from building locally from a Git source checkout:
 
-- **Published release wheel (`v1.1.0`):** Download `aws_clarity-1.1.0-py3-none-any.whl` and `SHA256SUMS.txt` from [GitHub Releases (`v1.1.0`)](https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.0), verify checksums (below), and run the install command from your download directory (for example, `cd ~/Downloads` on macOS/Linux or `Set-Location "$HOME\Downloads"` on Windows PowerShell).
+- **Published release wheel (`v1.1.1`):** Download `aws_clarity-1.1.1-py3-none-any.whl` and `SHA256SUMS.txt` from [GitHub Releases (`v1.1.1`)](https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.1), verify checksums (below), and run the install command from your download directory (for example, `cd ~/Downloads` on macOS/Linux or `Set-Location "$HOME\Downloads"` on Windows PowerShell).
 - **Source checkout:** Clone the repository, `cd aws-clarity`, and install from `.` to build from repository source.
 
 ### Option A — macOS / Linux Virtual Environment (`venv` + `pip`, no `pipx` required)
 
-From a downloaded **`v1.1.0`** release wheel:
+From a downloaded **`v1.1.1`** release wheel:
 
 ```bash
 cd ~/Downloads
 python3 -m venv ~/.aws-clarity
-~/.aws-clarity/bin/pip install ./aws_clarity-1.1.0-py3-none-any.whl
+~/.aws-clarity/bin/pip install ./aws_clarity-1.1.1-py3-none-any.whl
 ~/.aws-clarity/bin/aws-clarity version
 ```
 
@@ -67,12 +67,12 @@ python3 -m venv ~/.aws-clarity
 
 ### Option B — Windows PowerShell Virtual Environment (`venv` + `pip`, no `pipx` required)
 
-From a downloaded **`v1.1.0`** release wheel:
+From a downloaded **`v1.1.1`** release wheel:
 
 ```powershell
 Set-Location "$HOME\Downloads"
 py -m venv "$HOME\.aws-clarity"
-& "$HOME\.aws-clarity\Scripts\pip.exe" install .\aws_clarity-1.1.0-py3-none-any.whl
+& "$HOME\.aws-clarity\Scripts\pip.exe" install .\aws_clarity-1.1.1-py3-none-any.whl
 & "$HOME\.aws-clarity\Scripts\aws-clarity.exe" version
 ```
 
@@ -88,11 +88,11 @@ py -m venv "$HOME\.aws-clarity"
 
 ### Option C — `pipx` (Optional, if `pipx` is already installed)
 
-From a downloaded **`v1.1.0`** release wheel:
+From a downloaded **`v1.1.1`** release wheel:
 
 ```bash
 cd ~/Downloads
-pipx install ./aws_clarity-1.1.0-py3-none-any.whl
+pipx install ./aws_clarity-1.1.1-py3-none-any.whl
 aws-clarity version
 ```
 
@@ -111,15 +111,15 @@ Each installation method places `aws-clarity` at a different path (virtual envir
 
 | Installation Method | Executable Command | Expected Version Output |
 | --- | --- | --- |
-| `pipx` (Optional) | `aws-clarity version` | `aws-clarity 1.1.0 (local-first, read-only, zero telemetry)` |
-| macOS / Linux (`venv`) | `~/.aws-clarity/bin/aws-clarity version` | `aws-clarity 1.1.0 (local-first, read-only, zero telemetry)` |
-| Windows PowerShell (`venv`) | `& "$HOME\.aws-clarity\Scripts\aws-clarity.exe" version` | `aws-clarity 1.1.0 (local-first, read-only, zero telemetry)` |
+| `pipx` (Optional) | `aws-clarity version` | `aws-clarity 1.1.1 (local-first, read-only, zero telemetry)` |
+| macOS / Linux (`venv`) | `~/.aws-clarity/bin/aws-clarity version` | `aws-clarity 1.1.1 (local-first, read-only, zero telemetry)` |
+| Windows PowerShell (`venv`) | `& "$HOME\.aws-clarity\Scripts\aws-clarity.exe" version` | `aws-clarity 1.1.1 (local-first, read-only, zero telemetry)` |
 
-Use that same executable path when running `doctor`, `scan`, and `policy` below (examples below write `aws-clarity` for brevity). You can also inspect CLI flags with `<executable> --help` and `<executable> scan --help`.
+Use that same executable path when running `doctor`, `scan`, and `policy` below (examples below write `aws-clarity` for brevity). You can also inspect CLI flags with `<executable> --version`, `<executable> --help`, and `<executable> scan --help`.
 
-### Verify Before Installing (`v1.1.0`)
+### Verify Before Installing (`v1.1.1`)
 
-Before installing a downloaded release file (`aws_clarity-1.1.0-py3-none-any.whl`), verify its SHA-256 checksum against `SHA256SUMS.txt`:
+Before installing a downloaded release file (`aws_clarity-1.1.1-py3-none-any.whl`), verify its SHA-256 checksum against `SHA256SUMS.txt`:
 
 - **macOS:**
   ```bash
@@ -131,11 +131,11 @@ Before installing a downloaded release file (`aws_clarity-1.1.0-py3-none-any.whl
   ```
 - **Windows (PowerShell):**
   ```powershell
-  (Get-FileHash .\aws_clarity-1.1.0-py3-none-any.whl -Algorithm SHA256).Hash.ToLower()
+  (Get-FileHash .\aws_clarity-1.1.1-py3-none-any.whl -Algorithm SHA256).Hash.ToLower()
   ```
-  Compare the 64-character hex digest printed by PowerShell against the `aws_clarity-1.1.0-py3-none-any.whl` entry in `SHA256SUMS.txt`.
+  Compare the 64-character hex digest printed by PowerShell against the `aws_clarity-1.1.1-py3-none-any.whl` entry in `SHA256SUMS.txt`.
 
-> **Checksum vs. signature:** A SHA-256 checksum verifies download integrity against the release manifest—it is **not** a cryptographic digital signature. For GitHub Actions releases, you can also verify SLSA build provenance with `gh attestation verify aws_clarity-1.1.0-py3-none-any.whl --repo DavidDanso/aws-clarity`.
+> **Checksum vs. signature:** A SHA-256 checksum verifies download integrity against the release manifest—it is **not** a cryptographic digital signature. For GitHub Actions releases, you can also verify SLSA build provenance with `gh attestation verify aws_clarity-1.1.1-py3-none-any.whl --repo DavidDanso/aws-clarity`.
 
 ## 2. Authenticate With a Dedicated Read-Only AWS Identity
 
