@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aws-clarity"
-version = "1.1.0"
+version = "1.1.1"
 description = "Privacy-first, local-only, strictly read-only AWS account visibility and configuration assessment CLI"
 readme = "README.md"
 requires-python = ">=3.10"

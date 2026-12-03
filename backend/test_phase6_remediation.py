@@ -97,7 +97,7 @@ class TestReleaseVersionAndUrlParity(unittest.TestCase):
             f"{expected_download_base}/SHA256SUMS.txt",
         ]
 
-        # 1. Frontend SetupScreen.jsx must match pyproject.toml version, link to published v1.1.0 release, and not show stale unpublished notice
+        # 1. Frontend SetupScreen.jsx and demoScanData.js must match pyproject.toml version
         setup_src = (REPO_ROOT / "frontend" / "src" / "pages" / "SetupScreen.jsx").read_text(encoding="utf-8")
         self.assertIn(f'const RELEASE_VERSION = "{version}";', setup_src)
         self.assertIn("https://github.com/DavidDanso/aws-clarity/releases/tag/v${RELEASE_VERSION}", setup_src)
@@ -108,6 +108,12 @@ class TestReleaseVersionAndUrlParity(unittest.TestCase):
         self.assertNotIn("/releases/latest", setup_src)
         self.assertNotIn("not yet published", setup_src.lower())
         self.assertNotIn("pending publication", setup_src.lower())
+
+        demo_src = (REPO_ROOT / "frontend" / "src" / "data" / "demoScanData.js").read_text(encoding="utf-8")
+        self.assertIn(f'scanner_version: "{version}"', demo_src)
+
+        importer_src = (REPO_ROOT / "frontend" / "src" / "utils" / "reportImporter.js").read_text(encoding="utf-8")
+        self.assertIn('CURRENT_SCHEMA_VERSION = "aws-clarity-report/v1"', importer_src)
 
         # 2. docs/GETTING_STARTED.md, README.md, and docs/SECURITY_AND_PRIVACY.md must match pyproject.toml version
         getting_started = (REPO_ROOT / "docs" / "GETTING_STARTED.md").read_text(encoding="utf-8")
@@ -121,16 +127,20 @@ class TestReleaseVersionAndUrlParity(unittest.TestCase):
 
         readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn(expected_release_url, readme)
+        self.assertIn(expected_wheel, readme)
         self.assertNotIn("not yet published", readme.lower())
 
         sec_priv = (REPO_ROOT / "docs" / "SECURITY_AND_PRIVACY.md").read_text(encoding="utf-8")
         self.assertIn(expected_release_url, sec_priv)
 
-        # 3. Historical v1.1.0 preparation archive must remain clearly marked as historical
+        # 3. Historical v1.1.0 & migration archives must remain clearly marked as historical
         prep_doc = (REPO_ROOT / "docs" / "V1.1.0_INSTALLATION_PREPARATION.md").read_text(encoding="utf-8")
         self.assertIn("historical archive", prep_doc.lower())
         self.assertNotIn("https://github.com/DavidDanso/aws-clarity/releases/latest", prep_doc)
         self.assertNotIn("https://pypi.org/project/aws-clarity", prep_doc)
+
+        mig_doc = (REPO_ROOT / "docs" / "INFRASTRUCTURE_MIGRATION.md").read_text(encoding="utf-8")
+        self.assertIn("historical document", mig_doc.lower())
 
         # 4. Ensure no stale mismatched aws_clarity-<other>-py3-none-any.whl references in active install docs or UI
         for label, content in [
