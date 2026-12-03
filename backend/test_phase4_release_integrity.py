@@ -117,6 +117,7 @@ class TestPhase4ReleaseIntegrityAndSupplyChain(unittest.TestCase):
         self.assertIn("backend/api_guard.py", src, "Standalone tarball must include backend/api_guard.py")
         self.assertIn("LICENSE", src, "Standalone tarball must include LICENSE")
         self.assertIn("SHA256SUMS.txt", src)
+        self.assertIn("COPYFILE_DISABLE=1", src, "Build script must suppress macOS AppleDouble ._ metadata files")
         self.assertNotIn('VERSION="1.0.0"', src, "Build script must not hardcode stale VERSION=1.0.0")
 
     def test_github_workflows_pin_all_actions_by_sha_and_gate_publishing(self):

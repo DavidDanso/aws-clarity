@@ -837,6 +837,12 @@ def build_parser() -> argparse.ArgumentParser:
             "and writes a local JSON report for offline viewing in the AWS Clarity web dashboard."
         ),
     )
+    parser.add_argument(
+        "--version",
+        "-V",
+        action="version",
+        version=f"aws-clarity {CLI_VERSION} (local-first, read-only, zero telemetry)",
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_ver = sub.add_parser("version", help="Print AWS Clarity CLI version and privacy guarantees")

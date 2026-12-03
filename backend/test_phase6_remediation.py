@@ -109,7 +109,7 @@ class TestReleaseVersionAndUrlParity(unittest.TestCase):
         self.assertNotIn("not yet published", setup_src.lower())
         self.assertNotIn("pending publication", setup_src.lower())
 
-        # 2. docs/GETTING_STARTED.md and README.md must reflect published v1.1.0 release accurately
+        # 2. docs/GETTING_STARTED.md, README.md, and docs/SECURITY_AND_PRIVACY.md must match pyproject.toml version
         getting_started = (REPO_ROOT / "docs" / "GETTING_STARTED.md").read_text(encoding="utf-8")
         self.assertIn(expected_release_url, getting_started)
         for url in expected_asset_urls:
@@ -123,18 +123,21 @@ class TestReleaseVersionAndUrlParity(unittest.TestCase):
         self.assertIn(expected_release_url, readme)
         self.assertNotIn("not yet published", readme.lower())
 
-        # 3. docs/V1.1.0_INSTALLATION_PREPARATION.md must match pyproject.toml version and prepared URLs
+        sec_priv = (REPO_ROOT / "docs" / "SECURITY_AND_PRIVACY.md").read_text(encoding="utf-8")
+        self.assertIn(expected_release_url, sec_priv)
+
+        # 3. Historical v1.1.0 preparation archive must remain clearly marked as historical
         prep_doc = (REPO_ROOT / "docs" / "V1.1.0_INSTALLATION_PREPARATION.md").read_text(encoding="utf-8")
-        self.assertIn(expected_release_url, prep_doc)
-        for url in expected_asset_urls:
-            self.assertIn(url, prep_doc)
-        self.assertIn(f"`{pkg_name}`", prep_doc)
-        self.assertIn(f"`{version}`", prep_doc)
+        self.assertIn("historical archive", prep_doc.lower())
         self.assertNotIn("https://github.com/DavidDanso/aws-clarity/releases/latest", prep_doc)
         self.assertNotIn("https://pypi.org/project/aws-clarity", prep_doc)
 
-        # 4. Ensure no stale mismatched aws_clarity-<other>-py3-none-any.whl references in SetupScreen or prep doc
-        for label, content in [("SetupScreen.jsx", setup_src), ("V1.1.0_INSTALLATION_PREPARATION.md", prep_doc)]:
+        # 4. Ensure no stale mismatched aws_clarity-<other>-py3-none-any.whl references in active install docs or UI
+        for label, content in [
+            ("SetupScreen.jsx", setup_src),
+            ("README.md", readme),
+            ("docs/GETTING_STARTED.md", getting_started),
+        ]:
             found_wheels = re.findall(r"aws_clarity-([0-9]+\.[0-9]+\.[0-9]+)-py3-none-any\.whl", content)
             for found_ver in found_wheels:
                 self.assertEqual(
