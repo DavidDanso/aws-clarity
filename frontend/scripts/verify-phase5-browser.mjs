@@ -321,13 +321,17 @@ try {
   assert.equal(await page.locator("#step-2-trigger").getAttribute("aria-expanded"), "false", "Step 2 must be collapsed by default");
   assert.equal(await page.locator("#step-3-trigger").getAttribute("aria-expanded"), "false", "Step 3 must be collapsed by default");
 
+  const pyprojectText = fs.readFileSync(path.resolve(frontendRoot, "..", "pyproject.toml"), "utf8");
+  const pkgVersion = pyprojectText.match(/^version\s*=\s*"([^"]+)"/m)?.[1];
+  assert.ok(pkgVersion, "Unable to parse version from pyproject.toml");
   const setupText = await page.evaluate(() => document.body.innerText);
   assert.ok(setupText.includes("Understand your AWS environment. Find what needs attention."));
-  assert.ok(setupText.includes("Published release: AWS Clarity CLI v1.1.0"));
+  assert.ok(setupText.includes(`Published release: AWS Clarity CLI v${pkgVersion}`));
   assert.ok(!setupText.toLowerCase().includes("not yet published"), "Outdated unpublished notice must not appear");
-  const v110Links = await page.locator('a[href="https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.0"]').count();
-  assert.ok(v110Links >= 1, "SetupScreen must link directly to the published v1.1.0 GitHub Release");
-  const firstRel = await page.locator('a[href="https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.0"]').first().getAttribute("rel");
+  const releaseHref = `https://github.com/DavidDanso/aws-clarity/releases/tag/v${pkgVersion}`;
+  const releaseLinks = await page.locator(`a[href="${releaseHref}"]`).count();
+  assert.ok(releaseLinks >= 1, `SetupScreen must link directly to the published v${pkgVersion} GitHub Release`);
+  const firstRel = await page.locator(`a[href="${releaseHref}"]`).first().getAttribute("rel");
   assert.ok(firstRel && firstRel.includes("noopener") && firstRel.includes("noreferrer"));
   assert.ok(setupText.includes("Your AWS access stays under your control"));
   assert.ok(setupText.includes("Can I use AWS Clarity with a production AWS account?"));

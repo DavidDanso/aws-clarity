@@ -444,7 +444,7 @@ class TestDocumentationAndStaleReferenceAccuracy(unittest.TestCase):
     def test_stale_doc_references_and_maintainer_identifiers_cleaned(self):
         sec_priv = (REPO_ROOT / "docs" / "SECURITY_AND_PRIVACY.md").read_text(encoding="utf-8")
         self.assertNotIn("not yet live", sec_priv.lower())
-        self.assertIn("releases/tag/v1.1.0", sec_priv)
+        self.assertIn(f"releases/tag/v{local_engine.CLI_VERSION}", sec_priv)
 
         readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
         self.assertNotIn("Legacy hosted Terraform (`scans_enabled = false` default", readme)

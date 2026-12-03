@@ -135,7 +135,7 @@ Before installing a downloaded release file (`aws_clarity-1.1.0-py3-none-any.whl
   ```
   Compare the 64-character hex digest printed by PowerShell against the `aws_clarity-1.1.0-py3-none-any.whl` entry in `SHA256SUMS.txt`.
 
-> **Checksum vs. signature:** A SHA-256 checksum verifies download integrity against the release manifest—it is **not** a cryptographic digital signature. Once `v1.1.0` is published via GitHub Actions, you can also verify SLSA build provenance with `gh attestation verify aws_clarity-1.1.0-py3-none-any.whl --repo DavidDanso/aws-clarity`.
+> **Checksum vs. signature:** A SHA-256 checksum verifies download integrity against the release manifest—it is **not** a cryptographic digital signature. For GitHub Actions releases, you can also verify SLSA build provenance with `gh attestation verify aws_clarity-1.1.0-py3-none-any.whl --repo DavidDanso/aws-clarity`.
 
 ## 2. Authenticate With a Dedicated Read-Only AWS Identity
 

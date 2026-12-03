@@ -303,17 +303,27 @@ assert.ok(
   "docs/COST_TRANSPARENCY.md must mark CloudFront + S3 as canonical host, cite official pricing sources, and avoid permanent-$0 claims"
 );
 
-// 9e. Do not advertise unpublished v1.1.1 release
+// 9e. Active docs and UI must match pyproject.toml version (no mismatched or unpublished future wheel versions)
 for (const [label, content] of [
   ["SetupScreen.jsx", setupSrc],
   ["README.md", readme],
   ["docs/GETTING_STARTED.md", gettingStartedDoc],
   ["docs/COST_TRANSPARENCY.md", costDoc],
 ]) {
-  assert.ok(
-    !content.includes("1.1.1"),
-    `${label} must not advertise unpublished version 1.1.1 in Stage 4B.2`
-  );
+  if (pkgVersion === "1.1.0") {
+    assert.ok(
+      !content.includes("1.1.1"),
+      `${label} must not advertise unpublished version 1.1.1 while pyproject.toml is ${pkgVersion}`
+    );
+  }
+  const wheelMatches = [...content.matchAll(/aws_clarity-([0-9]+\.[0-9]+\.[0-9]+)-py3-none-any\.whl/g)];
+  for (const m of wheelMatches) {
+    assert.equal(
+      m[1],
+      pkgVersion,
+      `${label} references wheel version ${m[1]} != pyproject.toml (${pkgVersion})`
+    );
+  }
 }
 
 console.log("All Phase 5 usability, onboarding, accessibility, and documentation static checks passed.");

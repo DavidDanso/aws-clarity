@@ -204,6 +204,22 @@ class TestPhase5CliProgressAndSummary(unittest.TestCase):
         self.assertIn("Why:", str(ctx4.exception))
         self.assertIn("Next:", str(ctx4.exception))
 
+    def test_cli_version_flag_matches_version_subcommand(self):
+        expected = f"aws-clarity {local_engine.CLI_VERSION} (local-first, read-only, zero telemetry)"
+        for argv in (["--version"], ["-V"]):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                with self.assertRaises(SystemExit) as ctx:
+                    aws_clarity_cli.main(argv)
+            self.assertEqual(ctx.exception.code, 0)
+            self.assertEqual(out.getvalue().strip(), expected)
+
+        out_sub = io.StringIO()
+        with redirect_stdout(out_sub):
+            rc = aws_clarity_cli.main(["version"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(out_sub.getvalue().strip(), expected)
+
 
 if __name__ == "__main__":
     unittest.main()

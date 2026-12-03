@@ -1,5 +1,7 @@
 # AWS Clarity `v1.1.0` Release Next Steps
 
+> **Historical archive (`v1.1.0` release runbook):** Preserved for audit traceability after `v1.1.0` was merged and published. For current installation and hosting documentation, see [README.md](../README.md) and [Getting Started](./GETTING_STARTED.md).
+
 This document lists the exact remaining actions required to move AWS Clarity from local Phase 6 remediation to a verified `v1.1.0` release and live hardened website. **None of the publication, deployment, AWS, or GitHub settings steps below have been executed yet; each requires explicit owner approval.**
 
 ---

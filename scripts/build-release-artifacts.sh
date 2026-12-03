@@ -36,7 +36,7 @@ cp backend/api_guard.py \
    "${OUT_DIR}/staging/aws-clarity-${VERSION}/backend/"
 cp backend/scanner/*.py "${OUT_DIR}/staging/aws-clarity-${VERSION}/backend/scanner/"
 
-tar -czf "${OUT_DIR}/${ARCHIVE_NAME}" -C "${OUT_DIR}/staging" "aws-clarity-${VERSION}"
+COPYFILE_DISABLE=1 tar -czf "${OUT_DIR}/${ARCHIVE_NAME}" -C "${OUT_DIR}/staging" "aws-clarity-${VERSION}"
 rm -rf "${OUT_DIR}/staging"
 
 # 2. PEP 517 Python wheel (.whl) and source distribution (.tar.gz) when `build` is available

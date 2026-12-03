@@ -1,5 +1,7 @@
 # Legacy Hosted Infrastructure Migration & Safe Decommissioning Plan
 
+> **Historical document:** This migration plan records the transition away from AWS Clarity's legacy hosted scanning backend (API Gateway, Lambda, DynamoDB, and legacy CloudFront distribution `E1R8FZ59T81NWG`). The current canonical production static dashboard is hosted on AWS CloudFront + private S3 at **https://dmydkbmdw1lzr.cloudfront.net**; GitHub Pages and Cloudflare Pages are documented as optional self-hosting alternatives in [Cost Transparency](./COST_TRANSPARENCY.md).
+
 > **Important:** Do **not** run destructive teardown commands until you have published the static frontend to your chosen \$0 static host (e.g., GitHub Pages or Cloudflare Pages) and confirmed all users have moved to the local-first workflow.
 
 ## 1. Current Terraform-Managed Resource Audit

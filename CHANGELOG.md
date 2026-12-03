@@ -3,7 +3,7 @@
 All notable changes to AWS Clarity are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
-## [1.1.0] — Unreleased (Prepared on `hardening/unknown-env-beta-readiness`)
+## [1.1.0] — 2026-11-26 (Published Tag `v1.1.0`)
 
 ### Versioning Rationale (`1.0.0` → `1.1.0`)
 - Existing tag `v1.0.0` points to commit `5917933`, which predates the UI/rule updates on `main` (`64671bd`) and all Phase 1–4 security, correctness, browser, and supply-chain hardening work.
