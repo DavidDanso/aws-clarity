@@ -233,7 +233,7 @@ def create_local_session(
     Never silently falls back to ambient credentials when an explicit profile or
     role ARN fails.
     """
-    if external_id is not None and str(external_id).strip() != "" and not (role_arn and str(role_arn).strip()):
+    if external_id is not None and not (role_arn and str(role_arn).strip()):
         raise ValueError(
             "`--external-id` cannot be used without `--role-arn`.\n"
             "  Why: The CLI `--external-id` option only applies when AWS Clarity performs local STS AssumeRole via `--role-arn`.\n"
@@ -273,8 +273,8 @@ def create_local_session(
         "RoleSessionName": "AWSClarityLocalScan",
         "DurationSeconds": 3600,
     }
-    if external_id:
-        assume_kwargs["ExternalId"] = validate_external_id(external_id)
+    if external_id is not None:
+        assume_kwargs["ExternalId"] = validate_external_id(external_id, allow_default=False)
 
     try:
         resp = sts.assume_role(**assume_kwargs)
