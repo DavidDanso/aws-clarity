@@ -1,9 +1,9 @@
-# AWS Clarity — Controlled External Beta Tester Guide (`v1.1.1`)
+# AWS Clarity — Controlled External Beta Tester Guide (`v1.1.2`)
 
-Thank you for helping evaluate **AWS Clarity `v1.1.1`** during our controlled external beta (initial cohort: 5–8 AWS practitioners).
+Thank you for helping evaluate **AWS Clarity `v1.1.2`** during our controlled external beta (initial cohort: 5–8 AWS practitioners).
 
 - **Production Dashboard (Static Website):** [https://dmydkbmdw1lzr.cloudfront.net](https://dmydkbmdw1lzr.cloudfront.net)
-- **Published Scanner Release (`v1.1.1`):** [https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.1](https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.1)
+- **Published Scanner Release (`v1.1.2`):** [https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.2](https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.2)
 - **Feedback Rubric & Template:** [docs/BETA_FEEDBACK.md](./BETA_FEEDBACK.md)
 
 > **Beta Testing Boundaries (Please Read First):**
@@ -18,7 +18,7 @@ Thank you for helping evaluate **AWS Clarity `v1.1.1`** during our controlled ex
 ## 1. What AWS Clarity Does — and Does Not Do
 
 ### What AWS Clarity Does
-- **Local-first, read-only CLI scanner (`aws-clarity` `v1.1.1`):** Runs directly on your workstation using your existing AWS CLI profile, IAM Identity Center (AWS SSO) session, or customer-owned read-only IAM role. Every AWS API call is restricted by a client-layer allowlist ([`backend/api_guard.py`](../backend/api_guard.py)).
+- **Local-first, read-only CLI scanner (`aws-clarity` `v1.1.2`):** Runs directly on your workstation using your existing AWS CLI profile, IAM Identity Center (AWS SSO) session, or customer-owned read-only IAM role. Every AWS API call is restricted by a client-layer allowlist ([`backend/api_guard.py`](../backend/api_guard.py)).
 - **Local JSON report generation:** Writes a local `aws-clarity-report/v1` JSON report to your machine (with owner-only `0600` permissions on POSIX systems and symlink-safe atomic file writes).
 - **Local-only browser dashboard:** Opens your local JSON report strictly in browser memory at [https://dmydkbmdw1lzr.cloudfront.net](https://dmydkbmdw1lzr.cloudfront.net), enforced by a strict Content Security Policy (`connect-src 'none'`).
 - **Interactive synthetic Live Demo:** Lets you explore the dashboard with clearly labelled synthetic data (`000000000000`) before connecting any AWS account.
@@ -37,7 +37,7 @@ Thank you for helping evaluate **AWS Clarity `v1.1.1`** during our controlled ex
 
 ### Supported AWS Partition
 - **Standard commercial AWS partition (`aws`, `arn:aws:...`) only.**
-- AWS GovCloud (`aws-us-gov`), AWS China (`aws-cn`), and isolated partitions (`aws-iso`, `aws-eusc`) are **not supported** in `v1.1.1` and are rejected before scanning.
+- AWS GovCloud (`aws-us-gov`), AWS China (`aws-cn`), and isolated partitions (`aws-iso`, `aws-eusc`) are **not supported** in `v1.1.2` and are rejected before scanning.
 
 ### Supported Services (v1)
 AWS Clarity v1 inspects **10 core AWS services**, **17 resource types**, and **43 deterministic rules** (plus the `CT-000` account-level CloudTrail advisory):
@@ -92,15 +92,15 @@ aws configure list-profiles
 
 ---
 
-## 4. Download, Verify Checksums & Provenance, and Install (`v1.1.1`)
+## 4. Download, Verify Checksums & Provenance, and Install (`v1.1.2`)
 
-> **Distribution note:** `aws-clarity` `v1.1.1` is distributed via GitHub Releases (not PyPI). Do not install `v1.0.0`, which predates the read-only API allowlist, root-account refusal, and pre-scan confirmation.
+> **Distribution note:** `aws-clarity` `v1.1.2` is distributed via GitHub Releases (not PyPI). Do not install `v1.0.0`, which predates the read-only API allowlist, root-account refusal, and pre-scan confirmation.
 
-### Step 4.1 — Download `v1.1.1` Release Assets
-Download `aws_clarity-1.1.1-py3-none-any.whl` and `SHA256SUMS.txt` from the [GitHub Release `v1.1.1`](https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.1):
+### Step 4.1 — Download `v1.1.2` Release Assets
+Download `aws_clarity-1.1.2-py3-none-any.whl` and `SHA256SUMS.txt` from the [GitHub Release `v1.1.2`](https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.2):
 
-- **Wheel:** `https://github.com/DavidDanso/aws-clarity/releases/download/v1.1.1/aws_clarity-1.1.1-py3-none-any.whl`
-- **SHA-256 Manifest:** `https://github.com/DavidDanso/aws-clarity/releases/download/v1.1.1/SHA256SUMS.txt`
+- **Wheel:** `https://github.com/DavidDanso/aws-clarity/releases/download/v1.1.2/aws_clarity-1.1.2-py3-none-any.whl`
+- **SHA-256 Manifest:** `https://github.com/DavidDanso/aws-clarity/releases/download/v1.1.2/SHA256SUMS.txt`
 
 ### Step 4.2 — Verify SHA-256 Checksum and Build Provenance
 Before installing, verify download integrity against `SHA256SUMS.txt`:
@@ -118,16 +118,16 @@ Before installing, verify download integrity against `SHA256SUMS.txt`:
 - **Windows (PowerShell):**
   ```powershell
   Set-Location "$HOME\Downloads"
-  (Get-FileHash .\aws_clarity-1.1.1-py3-none-any.whl -Algorithm SHA256).Hash.ToLower()
+  (Get-FileHash .\aws_clarity-1.1.2-py3-none-any.whl -Algorithm SHA256).Hash.ToLower()
   Get-Content .\SHA256SUMS.txt
   ```
-  Confirm the 64-character digest matches `5be983249c1675e4459b049d055385ecf058966b07ac1a0005f848b1b7816fa8`.
+  Compare the 64-character hex digest printed by PowerShell against the `aws_clarity-1.1.2-py3-none-any.whl` entry in `SHA256SUMS.txt`.
 
 - **Optional cryptographic provenance check (if GitHub CLI `gh` is installed):**
   ```bash
-  gh attestation verify aws_clarity-1.1.1-py3-none-any.whl --repo DavidDanso/aws-clarity
+  gh attestation verify aws_clarity-1.1.2-py3-none-any.whl --repo DavidDanso/aws-clarity
   ```
-  *(A SHA-256 checksum verifies download integrity against the release manifest; `gh attestation verify` verifies GitHub Actions SLSA build provenance tied to tag `v1.1.1`.)*
+  *(A SHA-256 checksum verifies download integrity against the release manifest; `gh attestation verify` verifies GitHub Actions SLSA build provenance tied to tag `v1.1.2`.)*
 
 ### Step 4.3 — Install in an Isolated Virtual Environment
 
@@ -135,26 +135,26 @@ Before installing, verify download integrity against `SHA256SUMS.txt`:
   ```bash
   cd ~/Downloads
   python3 -m venv ~/.aws-clarity
-  ~/.aws-clarity/bin/pip install ./aws_clarity-1.1.1-py3-none-any.whl
+  ~/.aws-clarity/bin/pip install ./aws_clarity-1.1.2-py3-none-any.whl
   ~/.aws-clarity/bin/aws-clarity --version
   ```
 - **Windows PowerShell (`venv`, no `pipx` required):**
   ```powershell
   Set-Location "$HOME\Downloads"
   py -m venv "$HOME\.aws-clarity"
-  & "$HOME\.aws-clarity\Scripts\pip.exe" install .\aws_clarity-1.1.1-py3-none-any.whl
+  & "$HOME\.aws-clarity\Scripts\pip.exe" install .\aws_clarity-1.1.2-py3-none-any.whl
   & "$HOME\.aws-clarity\Scripts\aws-clarity.exe" --version
   ```
 - **Optional `pipx` (if already installed):**
   ```bash
   cd ~/Downloads
-  pipx install ./aws_clarity-1.1.1-py3-none-any.whl
+  pipx install ./aws_clarity-1.1.2-py3-none-any.whl
   aws-clarity --version
   ```
 
 Expected version output:
 ```text
-aws-clarity 1.1.1 (local-first, read-only, zero telemetry)
+aws-clarity 1.1.2 (local-first, read-only, zero telemetry)
 ```
 
 *(Examples below write `aws-clarity` for brevity; substitute `~/.aws-clarity/bin/aws-clarity` or `& "$HOME\.aws-clarity\Scripts\aws-clarity.exe"` if you used `venv`.)*
