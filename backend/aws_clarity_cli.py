@@ -17,7 +17,7 @@ import secrets
 import stat
 import sys
 
-from exceptions import RootIdentityBlockedError
+from exceptions import InvalidRoleARNError, RootIdentityBlockedError
 from local_engine import (
     CLI_VERSION,
     S3_OPTIONAL_COST_NOTICE,
@@ -32,7 +32,7 @@ from local_engine import (
     run_local_scan,
     verify_identity,
 )
-from utils import redact_credential_strings
+from utils import redact_credential_strings, validate_external_id
 
 
 def _supports_posix_dir_fd() -> bool:
@@ -462,15 +462,21 @@ def _print_prescan_confirmation_and_prompt(
 
 
 def _validate_auth_args(args: argparse.Namespace) -> str | None:
-    """Reject `--external-id` without `--role-arn` before any prompt or AWS API call."""
-    if getattr(args, "external_id", None) is not None and not (getattr(args, "role_arn", None) or "").strip():
-        return (
-            "`--external-id` cannot be used without `--role-arn`.\n"
-            "  Why: The CLI `--external-id` flag applies only to custom role assumption with `--role-arn`.\n"
-            "  Next: Either pass `--role-arn <RoleArn>` with `--external-id`, or—if you are using an AWS CLI "
-            "shared-config role profile (including MFA role profiles)—set `external_id = <value>` in "
-            "`~/.aws/config` and run with `--profile <name>` only."
-        )
+    """Validate `--external-id` coupling and syntax before any prompt or AWS API call."""
+    ext_id = getattr(args, "external_id", None)
+    if ext_id is not None:
+        if not (getattr(args, "role_arn", None) or "").strip():
+            return (
+                "`--external-id` cannot be used without `--role-arn`.\n"
+                "  Why: The CLI `--external-id` flag applies only to custom role assumption with `--role-arn`.\n"
+                "  Next: Either pass `--role-arn <RoleArn>` with `--external-id`, or—if you are using an AWS CLI "
+                "shared-config role profile (including MFA role profiles)—set `external_id = <value>` in "
+                "`~/.aws/config` and run with `--profile <name>` only."
+            )
+        try:
+            validate_external_id(ext_id, allow_default=False)
+        except InvalidRoleARNError as exc:
+            return str(exc)
     return None
 
 

@@ -28,7 +28,8 @@ if str(BACKEND_DIR) not in sys.path:
 import aws_clarity_cli  # noqa: E402
 import local_engine  # noqa: E402
 import utils  # noqa: E402
-from exceptions import InvalidRoleARNError  # noqa: E402
+from botocore.exceptions import ClientError  # noqa: E402
+from exceptions import AssumeRoleError, InvalidRoleARNError  # noqa: E402
 from scanner import ec2 as ec2_scanner  # noqa: E402
 from scanner import iam as iam_scanner  # noqa: E402
 from scanner import misconfig  # noqa: E402
@@ -297,6 +298,119 @@ class TestCustomerCliAuthSeparation(unittest.TestCase):
             DurationSeconds=3600,
             ExternalId="cust-ext-9876",
         )
+
+    def test_empty_and_whitespace_external_id_rejected_without_default_fallback(self):
+        role_arn = "arn:aws:iam::123456789012:role/AWSClarityLocalReadOnlyRole"
+        for bad_ext in ("", "   ", "\t\n  "):
+            with self.assertRaises(InvalidRoleARNError) as v_ctx:
+                utils.validate_external_id(bad_ext)
+            self.assertNotIn(utils.DEFAULT_EXTERNAL_ID, str(v_ctx.exception))
+
+            base_session = MagicMock()
+            sts_client = MagicMock()
+            base_session.client.return_value = sts_client
+            with patch("local_engine.boto3.Session", return_value=base_session):
+                with self.assertRaises(InvalidRoleARNError):
+                    local_engine.create_local_session(
+                        profile="customer-prof",
+                        role_arn=role_arn,
+                        external_id=bad_ext,
+                    )
+            sts_client.assume_role.assert_not_called()
+
+            for argv in (
+                ["doctor", "--role-arn", role_arn, "--external-id", bad_ext],
+                ["scan", "--role-arn", role_arn, "--external-id", bad_ext, "--yes"],
+            ):
+                stderr_buf = io.StringIO()
+                with patch("aws_clarity_cli.create_local_session") as mock_create, redirect_stderr(stderr_buf):
+                    rc = aws_clarity_cli.main(argv)
+                self.assertEqual(rc, 2, f"Expected exit code 2 for {argv!r}")
+                mock_create.assert_not_called()
+                err_text = stderr_buf.getvalue()
+                self.assertIn("External ID", err_text)
+                self.assertNotIn(utils.DEFAULT_EXTERNAL_ID, err_text)
+
+    def test_whitespace_external_id_without_role_arn_rejected_in_engine_and_cli(self):
+        for bad_ext in ("", "   "):
+            with patch("local_engine.boto3.Session") as mock_sess:
+                with self.assertRaises(ValueError):
+                    local_engine.create_local_session(
+                        profile="customer-mfa-ro",
+                        role_arn=None,
+                        external_id=bad_ext,
+                    )
+            mock_sess.assert_not_called()
+
+            stderr_buf = io.StringIO()
+            with patch("aws_clarity_cli.create_local_session") as mock_create, redirect_stderr(stderr_buf):
+                rc = aws_clarity_cli.main(["doctor", "--external-id", bad_ext])
+            self.assertEqual(rc, 2)
+            mock_create.assert_not_called()
+
+    def test_invalid_external_id_characters_rejected_without_echoing_value(self):
+        role_arn = "arn:aws:iam::123456789012:role/AWSClarityLocalReadOnlyRole"
+        for bad_ext in ("bad spaces value", "x", "bad;shell$chars"):
+            with self.assertRaises(InvalidRoleARNError) as ctx:
+                utils.validate_external_id(bad_ext, allow_default=False)
+            if len(bad_ext) > 1:
+                self.assertNotIn(bad_ext, str(ctx.exception))
+
+            stderr_buf = io.StringIO()
+            with patch("aws_clarity_cli.create_local_session") as mock_create, redirect_stderr(stderr_buf):
+                rc = aws_clarity_cli.main(["doctor", "--role-arn", role_arn, "--external-id", bad_ext])
+            self.assertEqual(rc, 2)
+            mock_create.assert_not_called()
+            if len(bad_ext) > 1:
+                self.assertNotIn(bad_ext, stderr_buf.getvalue())
+
+    def test_missing_required_external_id_fails_safely_without_default_retry(self):
+        role_arn = "arn:aws:iam::123456789012:role/AWSClarityLocalReadOnlyRole"
+        base_session = MagicMock()
+        sts_client = MagicMock()
+        sts_client.assume_role.side_effect = ClientError(
+            {"Error": {"Code": "AccessDenied", "Message": "User is not authorized to perform: sts:AssumeRole"}},
+            "AssumeRole",
+        )
+        base_session.client.return_value = sts_client
+
+        with patch("local_engine.boto3.Session", return_value=base_session):
+            with self.assertRaises(AssumeRoleError) as ctx:
+                local_engine.create_local_session(
+                    profile="customer-prof",
+                    role_arn=role_arn,
+                    external_id=None,
+                )
+
+        sts_client.assume_role.assert_called_once()
+        self.assertNotIn("ExternalId", sts_client.assume_role.call_args.kwargs)
+        msg = str(ctx.exception)
+        self.assertIn("ExternalId", msg)
+        self.assertIn("********9012", msg)
+        self.assertNotIn("123456789012", msg)
+
+    def test_github_issue_templates_exist_and_include_privacy_warnings(self):
+        bug_tpl = (REPO_ROOT / ".github" / "ISSUE_TEMPLATE" / "bug_report.md").read_text(encoding="utf-8")
+        feat_tpl = (REPO_ROOT / ".github" / "ISSUE_TEMPLATE" / "feature_request.md").read_text(encoding="utf-8")
+
+        for required in (
+            "security/advisories/new",
+            "AWS Clarity version",
+            "Python version",
+            "12-digit AWS account IDs",
+            "Raw private",
+            "session tokens",
+        ):
+            self.assertIn(required, bug_tpl, f"Missing '{required}' in bug_report.md")
+
+        for required in (
+            "security/advisories/new",
+            "Problem Being Experienced",
+            "Proposed Improvement",
+            "Affected Workflow",
+            "How Success Would Be Measured",
+        ):
+            self.assertIn(required, feat_tpl, f"Missing '{required}' in feature_request.md")
 
 
 class TestPrivacyMinimizationAndDisclosureParity(unittest.TestCase):

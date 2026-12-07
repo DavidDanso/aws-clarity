@@ -225,10 +225,20 @@ def validate_role_arn(role_arn: str) -> str:
     return cleaned
 
 
-def validate_external_id(external_id: str | None) -> str:
-    if external_id is None or str(external_id).strip() == "":
-        return DEFAULT_EXTERNAL_ID
-    cleaned = str(external_id).strip()
+def validate_external_id(external_id: str | None, *, allow_default: bool = True) -> str:
+    if external_id is None:
+        if allow_default:
+            return DEFAULT_EXTERNAL_ID
+        raise InvalidRoleARNError(
+            "External ID cannot be omitted when strict External ID validation is requested. "
+            "Use 2-128 alphanumeric or +=,.@:/_- characters."
+        )
+    if not isinstance(external_id, str) or not external_id.strip():
+        raise InvalidRoleARNError(
+            "Invalid External ID: value cannot be empty or whitespace-only. "
+            "Use 2-128 alphanumeric or +=,.@:/_- characters, or omit --external-id if your role does not require one."
+        )
+    cleaned = external_id.strip()
     if not EXTERNAL_ID_PATTERN.match(cleaned):
         raise InvalidRoleARNError(
             "Invalid External ID format. Use 2-128 alphanumeric or +=,.@:/_- characters."
