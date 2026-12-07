@@ -1,17 +1,19 @@
-# AWS Clarity — Controlled External Beta Tester Guide (`v1.1.2`)
+# AWS Clarity — Open Public Beta Tester Guide (`v1.1.2`)
 
-Thank you for helping evaluate **AWS Clarity `v1.1.2`** during our controlled external beta (initial cohort: 5–8 AWS practitioners).
+Thank you for exploring **AWS Clarity `v1.1.2`** during our **open, self-selected public beta**. You do not need to take our word for how it works—you can inspect the permissions, review the open-source architecture, explore the synthetic Live Demo without connecting AWS, and decide independently whether you want to test the local CLI.
 
-- **Production Dashboard (Static Website):** [https://dmydkbmdw1lzr.cloudfront.net](https://dmydkbmdw1lzr.cloudfront.net)
+- **Production Dashboard & Live Demo (Static Website):** [https://dmydkbmdw1lzr.cloudfront.net](https://dmydkbmdw1lzr.cloudfront.net)
 - **Published Scanner Release (`v1.1.2`):** [https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.2](https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.2)
-- **Feedback Rubric & Template:** [docs/BETA_FEEDBACK.md](./BETA_FEEDBACK.md)
+- **Exact Read-Only IAM Permissions:** [docs/IAM_PERMISSIONS.md](./IAM_PERMISSIONS.md)
+- **Customer Read-Only IAM Role Template (CloudFormation):** [infra/aws-clarity-readonly-role.yaml](../infra/aws-clarity-readonly-role.yaml)
+- **Voluntary Feedback Guide & Template:** [docs/BETA_FEEDBACK.md](./BETA_FEEDBACK.md)
 
-> **Beta Testing Boundaries (Please Read First):**
-> - Start with a **sandbox or non-production commercial AWS account** when possible (production accounts are within AWS Clarity's intended scope, but we ask the first beta cohort to start conservatively).
-> - Use an **authorized read-only AWS identity** — never use AWS root credentials and never share credentials, secret keys, or raw private scan reports with AWS Clarity or its maintainer.
-> - Run the scanner **locally on your computer** and keep generated JSON reports **local**.
-> - Leave **optional S3 checks disabled initially** (the default scan uses zero-request-charge control-plane APIs only).
-> - Review reported **coverage and known limitations**, and **independently validate** findings before making any changes to your AWS environment.
+> **Account Choice, Authorization & Operational Safety (Please Read First):**
+> - **Choose any authorized commercial AWS account (`arn:aws:...`):** You may test with a personal, development, staging, startup, production, or company commercial AWS account that you **own** or are **explicitly authorized by the account owner/administrator to assess**. A sandbox or non-production account is a sensible first test if you are unfamiliar with the tool, but it is **not mandatory**.
+> - **Read-only does not mean zero operational risk:** AWS Clarity executes strictly read-only AWS API calls, but real API calls can still encounter **throttling or service-side limits**, and assessment coverage depends on granted permissions, supported services, account configuration, and selected regions. Unsupported configurations or inaccessible regions can produce incomplete coverage, and the tool does not guarantee detection of every security issue or replace an organization's formal security review.
+> - **User control & credential safety:** Use an **authorized read-only AWS identity** — never use AWS root credentials, and never share AWS access keys, secret keys, session tokens, full account IDs, raw scan reports, or private infrastructure configurations in any feedback channel.
+> - **Local-first by design:** Run the scanner **locally on your computer** and keep generated JSON reports **local**. You choose which account, which regions (`--regions`), and whether to enable optional S3 metadata checks (disabled by default).
+> - **Validate before changing AWS:** Review reported **coverage and known limitations**, and independently validate findings before applying manual remediation steps.
 
 ---
 
@@ -62,7 +64,7 @@ AWS Clarity v1 inspects **10 core AWS services**, **17 resource types**, and **4
 - **CloudWatch alarm types:** Evaluates **metric alarms** only (composite alarms and log alarms are not assessed).
 - **CloudTrail Organizations & CloudTrail Lake:** Does not detect AWS Organizations management-account trails or CloudTrail Lake Event Data Stores; verify those separately before acting on `CT-000`.
 - **Scan time budget:** Default local scans use a 90-second budget; in large accounts or slow/unreachable regions, coverage is marked `INCOMPLETE` and you can scope runs with `--regions us-east-1,eu-west-1`.
-- **Security assurance disclosure:** AWS Clarity has undergone maintainer-led security hardening and automated testing, but has **not** undergone an independent third-party penetration test or formal certification.
+- **Security assurance & operational risk disclosure:** AWS Clarity has undergone maintainer-led security hardening and automated testing, but has **not** undergone an independent third-party penetration test or formal certification. Read-only API calls can still experience AWS API throttling or service-side limits, and an AWS Clarity assessment is **not** a substitute for an organization's formal security review.
 
 For the full rule catalog and coverage details, see [docs/SUPPORTED_SERVICES_AND_RULES.md](./SUPPORTED_SERVICES_AND_RULES.md).
 
@@ -259,12 +261,14 @@ See [docs/SECURITY_AND_PRIVACY.md](./SECURITY_AND_PRIVACY.md) and [docs/AUDIT.md
 
 ---
 
-## 10. Troubleshooting, Bug Reporting & Feedback
+## 10. Voluntary Feedback, Bug Reporting & Troubleshooting
+
+Feedback is completely voluntary—and helpful at any stage, including if you only explored the Live Demo or ran into a problem during installation, authentication, or scanning.
 
 - **Common issues & fixes:** [docs/TROUBLESHOOTING.md](./TROUBLESHOOTING.md)
-- **Structured beta feedback:** Follow [docs/BETA_FEEDBACK.md](./BETA_FEEDBACK.md)
+- **Voluntary structured beta feedback:** Follow [docs/BETA_FEEDBACK.md](./BETA_FEEDBACK.md)
 - **Bug reports (sanitized only):** [Open a Bug Report on GitHub](https://github.com/DavidDanso/aws-clarity/issues/new?template=bug_report.md)
-- **Feature requests:** [Open a Feature Request on GitHub](https://github.com/DavidDanso/aws-clarity/issues/new?template=feature_request.md)
-- **Security vulnerabilities (private):** [Report a Security Advisory](https://github.com/DavidDanso/aws-clarity/security/advisories/new)
+- **Feature requests / general feedback:** [Open a Feature Request on GitHub](https://github.com/DavidDanso/aws-clarity/issues/new?template=feature_request.md)
+- **Security or privacy vulnerabilities (private):** [Report a Security Advisory](https://github.com/DavidDanso/aws-clarity/security/advisories/new)
 
-> **Never share** AWS access keys, secret keys, session tokens, full 12-digit AWS account IDs, or raw private scan reports in any feedback channel or GitHub issue.
+> **Never share** AWS access keys, secret access keys, session tokens, full 12-digit AWS account IDs, unnecessary complete ARNs, raw private scan reports, or private infrastructure configurations in any feedback channel or GitHub issue.

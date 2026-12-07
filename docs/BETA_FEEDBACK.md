@@ -1,6 +1,6 @@
-# AWS Clarity — Controlled External Beta Feedback & Evaluation Guide (`v1.1.2`)
+# AWS Clarity — Open Public Beta Feedback & Evaluation Guide (`v1.1.2`)
 
-Thank you for participating in the controlled external beta of **AWS Clarity `v1.1.2`** (target cohort: 5–8 AWS practitioners). Honest, critical technical feedback is the entire goal of this beta.
+Thank you for trying **AWS Clarity `v1.1.2`** during our **open, self-selected public beta**. Participation and feedback are completely voluntary—and honest, critical feedback is welcome even if you only explored the Live Demo or ran into a blocker during installation, authentication, or scanning.
 
 ---
 
@@ -11,6 +11,7 @@ Before sharing any feedback, logs, or screenshots, **remove all sensitive accoun
 - **DO NOT** share AWS access keys, secret access keys, session tokens, MFA codes, or `~/.aws/*` files.
 - **DO NOT** share full 12-digit AWS account IDs (mask them as `********1234` or `123456789012`).
 - **DO NOT** attach or paste raw private `aws-clarity-report.json` files.
+- **DO NOT** include unnecessary complete ARNs or private infrastructure configurations.
 - **DO** share sanitized reproduction steps, redacted terminal errors, masked ARNs, and cropped/redacted screenshots (or screenshots of the synthetic **Live Demo**).
 
 ---
@@ -79,11 +80,11 @@ You can return this completed template directly to the maintainer or open a sani
 - Python version: (e.g., 3.12.x)
 - Install method: (venv + v1.1.2 wheel / pipx + wheel / source)
 - Auth method: (AWS SSO profile / IAM user profile / --role-arn / MFA profile / Demo only)
-- Account type: (Sandbox / Non-prod / Prod / Demo only)
+- Account type: (Personal / Sandbox / Dev / Staging / Startup / Production / Authorized company account / Demo only)
 - Scope tested: (e.g., single region / all enabled regions / optional S3 checks yes/no)
 - Browser & viewport: (e.g., Chrome desktop / Firefox / Safari / mobile)
 
-**Status by Area (`Passed` / `Failed` / `Not attempted` / `Not applicable`):**
+**Status by Area (`Completed` / `Attempted` / `Blocked` / `Not attempted` / `Not applicable`):**
 1. Installation:
 2. Authentication:
 3. `doctor` diagnostics:
@@ -104,29 +105,33 @@ You can return this completed template directly to the maintainer or open a sani
 
 ---
 
-## 3. Beta Success Criteria & Cohort Tracking Rubric
+## 3. Open-Beta Funnel & Success Measurement (Zero Telemetry)
 
-The initial controlled beta cohort (5–8 AWS practitioners) is evaluated against these minimum quantitative and safety thresholds before deciding whether to expand beta access or proceed toward a wider public launch.
+Because AWS Clarity enforces zero telemetry and zero analytics, open-beta progress is tracked strictly from **voluntary participant feedback and non-sensitive GitHub issue/advisory records**—never by adding tracking or assuming that a website visitor completed a scan.
 
-**Status legend (every metric and tester result must be classified explicitly):**
-- **`Not attempted`** — No cohort data collected yet or tester did not run this step.
-- **`Not applicable`** — Step did not apply to the tester's test path (e.g., demo-only reviewer).
-- **`Failed`** — Step failed or fell below threshold.
-- **`Passed`** — Verified evidence met or exceeded the target threshold.
+**Status legend (every metric and participant step is classified explicitly):**
+- **`Not attempted`** — Step has not been attempted or no voluntary data exists yet.
+- **`Attempted`** — Step was started by one or more participants (outcome may be partial or in progress).
+- **`Completed`** — Step succeeded with verified voluntary evidence.
+- **`Blocked`** — Step failed or encountered a blocker.
+- **`Unknown`** — Funnel step was not reported (never counted as success).
 
-| Metric | Target | Current Cohort Status | Notes / Evidence |
-| --- | --- | --- | --- |
-| Installation success | `≥80%` | `Not attempted` | Measured across testers attempting `v1.1.2` CLI install |
-| Successful scan | `≥80%` | `Not attempted` | Measured across testers running `aws-clarity scan` against a commercial AWS account |
-| Report import | `100%` | `Not attempted` | Measured across all generated valid reports imported into `dmydkbmdw1lzr.cloudfront.net` |
-| Read-only / privacy understanding | `100%` | `Not attempted` | Confirmed via Rubric §8 (local-only CLI + browser memory + zero credential upload) |
-| Coverage understanding | `≥90%` | `Not attempted` | Confirmed via Rubric §6 (assessed vs. incomplete vs. skipped vs. unsupported) |
-| Finding interpretation | `≥90%` | `Not attempted` | Confirmed via Rubric §5 (severity, evidence, and manual remediation clarity) |
-| Credential or report leakage | `0` | `Not attempted` | Any leak is an automatic **P0** beta halt |
-| Unexpected infrastructure mutations | `0` | `Not attempted` | Any unexpected AWS write/mutation is an automatic **P0** beta halt |
-| Critical incorrect findings | `0` | `Not attempted` | Any materially false `CRITICAL` finding requires root-cause remediation before expansion |
+| # | Metric | Current Status | Observed Count | Source (Zero Telemetry) |
+| --- | --- | --- | --- | --- |
+| 1 | LinkedIn post published | `Not attempted` | `0` | Maintainer publication record |
+| 2 | Interested participants | `Not attempted` | `0` | Voluntary LinkedIn responses / GitHub inquiries |
+| 3 | Production website visits | `Unknown` | `0` | Voluntary reports only (no website analytics added) |
+| 4 | Live Demo usage | `Not attempted` | `0` | Voluntary feedback only |
+| 5 | CLI installation attempts | `Not attempted` | `0` | Voluntary feedback / GitHub issues |
+| 6 | Successful installations (`v1.1.2`) | `Not attempted` | `0` | Voluntary feedback confirming `v1.1.2` install |
+| 7 | Authentication attempts & outcomes | `Not attempted` | `0` | Voluntary feedback / issues (profile/SSO vs. `--role-arn` vs. MFA) |
+| 8 | Completed assessments | `Not attempted` | `0` | Voluntary feedback confirming completed local scan |
+| 9 | Successful report imports | `Not attempted` | `0` | Voluntary feedback confirming browser import |
+| 10 | Feedback submissions | `Not attempted` | `0` | Sanitized feedback replies & GitHub issues |
+| 11 | Product defects discovered | `Not attempted` | `0` | Triaged GitHub issues (`P1`–`P3`) |
+| 12 | Security or privacy concerns discovered | `Not attempted` | `0` | Private GitHub Security Advisories (`P0`) |
 
-*(No tester results are recorded yet; this tracker will be updated strictly from real verified cohort responses.)*
+*(No participant results are recorded yet; metrics are updated strictly from real voluntary feedback and non-sensitive GitHub issue records.)*
 
 ---
 
@@ -134,12 +139,12 @@ The initial controlled beta cohort (5–8 AWS practitioners) is evaluated agains
 
 | Channel | When to Use |
 | --- | --- |
-| **[GitHub Bug Report](https://github.com/DavidDanso/aws-clarity/issues/new?template=bug_report.md)** | Functional bugs, CLI errors, false positives, dashboard or coverage issues (sanitized only). |
-| **[GitHub Feature Request](https://github.com/DavidDanso/aws-clarity/issues/new?template=feature_request.md)** | Usability improvements, missing rules/services, documentation gaps. |
+| **[GitHub Bug Report](https://github.com/DavidDanso/aws-clarity/issues/new?template=bug_report.md)** | Functional bugs, CLI install/auth/scan errors, false positives, dashboard or coverage issues (sanitized only). |
+| **[GitHub Feature Request](https://github.com/DavidDanso/aws-clarity/issues/new?template=feature_request.md)** | Usability improvements, missing rules/services, documentation gaps, or general beta feedback. |
 | **[GitHub Security Advisory (Private)](https://github.com/DavidDanso/aws-clarity/security/advisories/new)** | Any suspected security, privacy, credential handling, or CSP issue. **Do not post security bugs publicly.** |
 
 ### Severity Classification
-- **P0 — Critical:** Security, privacy, credential/report leakage, unexpected AWS write, or fundamental product-guarantee failure. *(Action: pause beta invitations immediately and remediate via reviewed PR + verified release/deploy.)*
-- **P1 — High:** Core onboarding, installation, authentication, scanning, or report import broken for a supported platform or workflow. *(Action: fix before expanding beta cohort.)*
-- **P2 — Medium:** Significant usability, diagnostic clarity, or presentation issue with a workaround. *(Action: prioritize for next beta patch.)*
+- **P0 — Critical:** Security, privacy, credential/report leakage, unexpected AWS write, or fundamental product-guarantee failure. *(Action: pause beta promotion immediately, post notice if needed, and remediate via reviewed PR + verified release/deploy.)*
+- **P1 — High:** Core onboarding, installation, authentication, scanning, or report import broken for a supported platform or workflow. *(Action: investigate and remediate promptly via focused PR and verified release if confirmed.)*
+- **P2 — Medium:** Significant usability, diagnostic clarity, or presentation issue with a workaround. *(Action: prioritize for next beta maintenance patch.)*
 - **P3 — Low:** Cosmetic polish or minor enhancement. *(Action: backlog for post-beta polish.)*
