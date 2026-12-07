@@ -1,6 +1,6 @@
-# AWS Clarity — Controlled External Beta Feedback & Evaluation Guide (`v1.1.1`)
+# AWS Clarity — Controlled External Beta Feedback & Evaluation Guide (`v1.1.2`)
 
-Thank you for participating in the controlled external beta of **AWS Clarity `v1.1.1`** (target cohort: 5–8 AWS practitioners). Honest, critical technical feedback is the entire goal of this beta.
+Thank you for participating in the controlled external beta of **AWS Clarity `v1.1.2`** (target cohort: 5–8 AWS practitioners). Honest, critical technical feedback is the entire goal of this beta.
 
 ---
 
@@ -20,7 +20,7 @@ Before sharing any feedback, logs, or screenshots, **remove all sensitive accoun
 Please evaluate AWS Clarity across all 10 areas below. Short, direct answers (including what broke or felt confusing) are far more valuable than polite summaries.
 
 ### 1. Installation
-- Could you download, verify (`SHA256SUMS.txt` / `gh attestation verify`), and install `v1.1.1` smoothly on your OS (`macOS` / `Linux` / `Windows`)?
+- Could you download, verify (`SHA256SUMS.txt` / `gh attestation verify`), and install `v1.1.2` smoothly on your OS (`macOS` / `Linux` / `Windows`)?
 - Which method did you use (`venv` + wheel, `pipx` + wheel, or source checkout)? Did any step fail or feel unnecessarily complex?
 
 ### 2. Authentication
@@ -72,12 +72,12 @@ Please evaluate AWS Clarity across all 10 areas below. Short, direct answers (in
 You can return this completed template directly to the maintainer or open a sanitized [GitHub Issue](https://github.com/DavidDanso/aws-clarity/issues/new?template=feature_request.md):
 
 ```markdown
-## AWS Clarity v1.1.1 Beta Feedback (Sanitized)
+## AWS Clarity v1.1.2 Beta Feedback (Sanitized)
 
 **Environment (no secrets or full account IDs):**
 - OS & shell: (e.g., macOS 15 zsh / Ubuntu 24.04 bash / Windows 11 PowerShell)
 - Python version: (e.g., 3.12.x)
-- Install method: (venv + v1.1.1 wheel / pipx + wheel / source)
+- Install method: (venv + v1.1.2 wheel / pipx + wheel / source)
 - Auth method: (AWS SSO profile / IAM user profile / --role-arn / MFA profile / Demo only)
 - Account type: (Sandbox / Non-prod / Prod / Demo only)
 - Scope tested: (e.g., single region / all enabled regions / optional S3 checks yes/no)
@@ -116,7 +116,7 @@ The initial controlled beta cohort (5–8 AWS practitioners) is evaluated agains
 
 | Metric | Target | Current Cohort Status | Notes / Evidence |
 | --- | --- | --- | --- |
-| Installation success | `≥80%` | `Not attempted` | Measured across testers attempting `v1.1.1` CLI install |
+| Installation success | `≥80%` | `Not attempted` | Measured across testers attempting `v1.1.2` CLI install |
 | Successful scan | `≥80%` | `Not attempted` | Measured across testers running `aws-clarity scan` against a commercial AWS account |
 | Report import | `100%` | `Not attempted` | Measured across all generated valid reports imported into `dmydkbmdw1lzr.cloudfront.net` |
 | Read-only / privacy understanding | `100%` | `Not attempted` | Confirmed via Rubric §8 (local-only CLI + browser memory + zero credential upload) |

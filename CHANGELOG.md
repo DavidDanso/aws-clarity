@@ -3,6 +3,15 @@
 All notable changes to AWS Clarity are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.1.2] — 2026-12-07
+
+### Authentication Hardening & Beta Readiness
+- Tightened explicit `--external-id` validation across `backend/utils.py`, `backend/local_engine.py`, and `backend/aws_clarity_cli.py`: omitted `ExternalId` (`None`) preserves optional behavior without injecting a default, while explicitly supplied empty (`""`) or whitespace-only (`"   "`) values are rejected before any AWS API call instead of falling back to a legacy default `ExternalId`.
+- Added strict error-redaction checks ensuring invalid `ExternalId` values are never echoed in CLI or exception messages, plus regression tests covering omitted, empty, whitespace-only, valid, invalid-character, missing-`--role-arn`, and missing-required-`ExternalId` trust scenarios (`backend/test_customer_onboarding_hardening.py`).
+- Added controlled external beta documentation (`docs/BETA_TESTER_GUIDE.md`, `docs/BETA_FEEDBACK.md`) and GitHub Issue templates (`.github/ISSUE_TEMPLATE/bug_report.md`, `.github/ISSUE_TEMPLATE/feature_request.md`) with prominent privacy warnings against posting AWS credentials, account identifiers, or raw private scan reports.
+
+---
+
 ## [1.1.1] — 2026-12-03
 
 ### Report Integrity, Coverage & Privacy

@@ -21,7 +21,7 @@ With **AWS Clarity Local-First**:
 - **Offline browser viewing:** The static website parses imported reports strictly in memory and enforces `Content-Security-Policy: connect-src 'none'` on production builds—no report uploads, no analytics, no central database.
 - **Cost-conscious by default:** Default scans run **9 zero-request-charge AWS control-plane services** (28 actions) and skip S3 (`SKIPPED_OPTIONAL`) unless you explicitly opt in (`--include-s3-checks`) after reviewing S3 API pricing.
 
-> **Current release:** The hardened **`v1.1.1`** local CLI scanner (read-only API allowlist, root-account block, pre-scan confirmation, symlink-safe atomic `0600` report writing, SHA-256 checksums, and GitHub Actions SLSA build provenance) is published on [GitHub Releases (`v1.1.1`)](https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.1). Avoid the older `v1.0.0` release, which predates these hardening controls. (`aws-clarity` is distributed via GitHub Releases and source checkout—not PyPI.)
+> **Current release:** The hardened **`v1.1.2`** local CLI scanner (read-only API allowlist, root-account block, pre-scan confirmation, symlink-safe atomic `0600` report writing, SHA-256 checksums, and GitHub Actions SLSA build provenance) is published on [GitHub Releases (`v1.1.2`)](https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.2). Avoid the older `v1.0.0` release, which predates these hardening controls. (`aws-clarity` is distributed via GitHub Releases and source checkout—not PyPI.)
 >
 > **Honest security note:** Local-first eliminates vendor backend exposure, but no software can guarantee zero breach risk. Protect your workstation and local report files, review the source code and IAM permissions before running against production, and verify `SHA256SUMS.txt` checksums before installing published releases.
 
@@ -70,14 +70,14 @@ aws --version
 aws configure list-profiles
 
 # 1. Install the local CLI
-# Option A (published release wheel — verify SHA256SUMS.txt first from v1.1.1 on GitHub Releases,
+# Option A (published release wheel — verify SHA256SUMS.txt first from v1.1.2 on GitHub Releases,
 #           then run from your download folder, e.g. `cd ~/Downloads`):
 python3 -m venv ~/.aws-clarity
-~/.aws-clarity/bin/pip install ./aws_clarity-1.1.1-py3-none-any.whl
+~/.aws-clarity/bin/pip install ./aws_clarity-1.1.2-py3-none-any.whl
 ~/.aws-clarity/bin/aws-clarity version
-# (If `pipx` is installed: `pipx install ./aws_clarity-1.1.1-py3-none-any.whl` and `aws-clarity version`)
+# (If `pipx` is installed: `pipx install ./aws_clarity-1.1.2-py3-none-any.whl` and `aws-clarity version`)
 #
-# Option B (source checkout — builds from Git instead of the checksummed v1.1.1 wheel):
+# Option B (source checkout — builds from Git instead of the checksummed v1.1.2 wheel):
 git clone https://github.com/DavidDanso/aws-clarity.git
 cd aws-clarity
 python3 -m venv ~/.aws-clarity
@@ -101,7 +101,7 @@ aws sts get-caller-identity --profile my-profile
 ~/.aws-clarity/bin/aws-clarity scan --profile my-profile --include-s3-checks --output aws-clarity-report.json
 ```
 
-*(Windows PowerShell virtual environment: from your download folder, run `py -m venv "$HOME\.aws-clarity"`, `& "$HOME\.aws-clarity\Scripts\pip.exe" install .\aws_clarity-1.1.1-py3-none-any.whl`, and `& "$HOME\.aws-clarity\Scripts\aws-clarity.exe" version`. See [Getting Started](./docs/GETTING_STARTED.md) for full Windows and CloudFormation role instructions.)*
+*(Windows PowerShell virtual environment: from your download folder, run `py -m venv "$HOME\.aws-clarity"`, `& "$HOME\.aws-clarity\Scripts\pip.exe" install .\aws_clarity-1.1.2-py3-none-any.whl`, and `& "$HOME\.aws-clarity\Scripts\aws-clarity.exe" version`. See [Getting Started](./docs/GETTING_STARTED.md) for full Windows and CloudFormation role instructions.)*
 
 Then open the deployed AWS Clarity dashboard at **https://dmydkbmdw1lzr.cloudfront.net** (or run `cd frontend && npm run dev` locally for development) and drop `aws-clarity-report.json`—you can even turn off your Wi-Fi before dropping the file—or click **Live Demo** to inspect synthetic sample data with zero AWS credentials.
 

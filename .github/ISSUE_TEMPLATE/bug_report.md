@@ -21,10 +21,10 @@ assignees: ""
 
 ## Environment
 
-- **AWS Clarity version (`aws-clarity --version`):** (e.g., `1.1.1`)
+- **AWS Clarity version (`aws-clarity --version`):** (e.g., `1.1.2`)
 - **Operating System & shell:** (e.g., macOS 15 zsh / Ubuntu 24.04 bash / Windows 11 PowerShell)
 - **Python version (`python3 --version` or `py --version`):** (e.g., `3.12.x`)
-- **Install method:** (e.g., `v1.1.1` wheel in `venv` / `pipx` / source checkout / browser dashboard only)
+- **Install method:** (e.g., `v1.1.2` wheel in `venv` / `pipx` / source checkout / browser dashboard only)
 - **Browser (if dashboard issue):** (e.g., Chrome / Firefox / Safari / Edge)
 
 ## Failed Command or Workflow
