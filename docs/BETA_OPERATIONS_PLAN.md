@@ -50,7 +50,7 @@ Participants may test AWS Clarity against **any standard commercial AWS account 
 Read-only design reduces risk, but **read-only does not mean zero operational risk**:
 - AWS Clarity executes **real read-only AWS API calls** against the selected account and regions, which can encounter **AWS API throttling or service-side rate limits**.
 - Assessment coverage depends on **granted IAM permissions, supported v1 services, account configuration, and selected regions**.
-- **Unsupported AWS configurations** (services outside the 10 supported v1 services, customer-managed IAM policy document bodies, IAM group inheritance, SCPs, permission boundaries, account-level S3 Public Access Block, CloudWatch composite/log alarms, Organization trails, CloudTrail Lake) and **inaccessible or timed-out regions** can result in `INCOMPLETE` coverage (with the numeric health score withheld).
+- **Unsupported AWS configurations** (services outside the 10 supported v1 services—9 default service groups plus S3 as the optional tenth service—customer-managed IAM policy document bodies, IAM group inheritance, SCPs, permission boundaries, account-level S3 Public Access Block, CloudWatch composite/log alarms, Organization trails, CloudTrail Lake) and **inaccessible or timed-out regions** can result in `INCOMPLETE` coverage (with the numeric health score withheld).
 - AWS Clarity **does not guarantee** that every security issue or misconfiguration in an AWS account will be detected.
 - An AWS Clarity assessment is **not** a penetration test, compliance certification, or substitute for an organization's formal security review. All remediation guidance is manual and must be reviewed against the account's architecture before making changes.
 
@@ -68,11 +68,12 @@ Every beta communication and onboarding page must accurately reflect the verifie
 - **Credential boundary:** AWS Clarity never asks users to share AWS credentials with the maintainer, and users must never send raw reports or credentials when submitting feedback.
 
 ### Exact Read-Only Permission Model (Verified Against `backend/api_guard.py` & `infra/aws-clarity-readonly-role.yaml`)
-- **28 default read-only actions** across 9 zero-request-charge control-plane services (`STS/EC2 discovery`, `EC2`, `VPC`, `EBS`, `IAM`, `Lambda`, `RDS`, `DynamoDB`, `CloudWatch`, `CloudTrail`).
-- **6 optional S3 metadata actions** (`s3:ListAllMyBuckets`, `s3:GetBucketLocation`, `s3:GetBucketPolicyStatus`, `s3:GetBucketAcl`, `s3:GetEncryptionConfiguration`, `s3:GetBucketPublicAccessBlock`), **disabled by default (`SKIPPED_OPTIONAL`)** and requiring explicit `--include-s3-checks` opt-in and cost confirmation.
-- **Zero S3 object-content access:** Never requests `s3:ListBucket` or `s3:GetObject`.
+- **28 default read-only IAM actions** across **9 default service groups** (`EC2`, `VPC`, `EBS`, `IAM`, `Lambda`, `RDS`, `DynamoDB`, `CloudWatch`, `CloudTrail`, plus `sts:GetCallerIdentity` and `ec2:DescribeRegions` identity/region discovery)—all zero-request-charge control-plane APIs.
+- **6 optional S3 metadata actions** (`s3:ListAllMyBuckets`, `s3:GetBucketLocation`, `s3:GetBucketPolicyStatus`, `s3:GetBucketAcl`, `s3:GetEncryptionConfiguration`, `s3:GetBucketPublicAccessBlock`) for **S3 as the optional tenth supported service**, **disabled by default (`SKIPPED_OPTIONAL`)** and requiring explicit `--include-s3-checks` opt-in and cost confirmation.
+- **34 total IAM actions** when optional S3 checks are explicitly enabled (**10 supported services overall**: 9 default service groups plus optional S3).
+- **No S3 object-content access:** Never requests `s3:ListBucket` or `s3:GetObject`.
 - **Zero write, delete, remediation, or infrastructure modification actions.**
-- **Inspect before granting access:** Review [docs/IAM_PERMISSIONS.md](./IAM_PERMISSIONS.md), inspect [infra/aws-clarity-readonly-role.yaml](../infra/aws-clarity-readonly-role.yaml), or run `aws-clarity policy --zero-cost-only` locally.
+- **Inspect before granting access:** Review [docs/IAM_PERMISSIONS.md](./IAM_PERMISSIONS.md), inspect [infra/aws-clarity-readonly-role.yaml](../infra/aws-clarity-readonly-role.yaml), or run `aws-clarity policy --zero-cost-only` (28 default actions) / `aws-clarity policy` (34 actions with optional S3) locally.
 - **`ExternalId` & cross-account role option:** Participants can use an existing read-only AWS CLI/SSO profile or deploy the customer-owned CloudFormation role template (`infra/aws-clarity-readonly-role.yaml`) and assume it locally via `--role-arn`. `sts:ExternalId` is an optional confused-deputy mitigation for cross-account trust policies (not a password or secret); leave it blank for same-account assumption with an exact IAM user/role ARN, or pass `--external-id` (or `external_id` in `~/.aws/config`) when the target role's trust policy requires it.
 
 ### Explicit User Control
@@ -164,7 +165,7 @@ Classify every report before proposing changes:
 7. **User Misunderstanding:** Expected behavior misunderstood (assess whether UI or doc wording should be made clearer).
 
 ### Permission & Scope Governance
-- **Never** expand IAM permissions (`28` default + `6` optional S3) or add scanner API calls reactively from a single request.
+- **Never** expand IAM permissions (`28` default + `6` optional S3 = `34` total IAM actions) or add scanner API calls reactively from a single request.
 - Any proposed change to permissions or architecture must preserve AWS Clarity's strict **read-only**, **least-privilege**, **zero-cost-default**, **local-first**, and **zero-telemetry** invariants.
 
 ---
@@ -187,7 +188,7 @@ Transitioning from open beta to a stable general release requires an evidence-ba
 
 During Stage 5.1 open beta operations:
 - No AWS infrastructure modifications or Terraform applies.
-- No IAM permission expansion beyond the verified `28` default + `6` optional S3 actions.
+- No IAM permission expansion beyond the verified `28` default + `6` optional S3 (`34` total) read-only actions.
 - No scanner architecture changes, backend services, databases, telemetry, analytics, or report uploads.
 - No weakening of `Content-Security-Policy` (`connect-src 'none'`) or read-only API allowlist enforcement.
 - No new scanner release unless a verified defect requires one, and no production frontend deployment or external publication without explicit owner approval.

@@ -42,7 +42,7 @@ Thank you for exploring **AWS Clarity `v1.1.2`** during our **open, self-selecte
 - AWS GovCloud (`aws-us-gov`), AWS China (`aws-cn`), and isolated partitions (`aws-iso`, `aws-eusc`) are **not supported** in `v1.1.2` and are rejected before scanning.
 
 ### Supported Services (v1)
-AWS Clarity v1 inspects **10 core AWS services**, **17 resource types**, and **43 deterministic rules** (plus the `CT-000` account-level CloudTrail advisory):
+AWS Clarity v1 supports **10 AWS services overall** (**9 default service groups** assessed by default using **28 zero-request-charge read-only IAM actions**, plus **S3 as the optional tenth service**, disabled by default), covering **17 resource types** and **43 deterministic rules** (plus the `CT-000` account-level CloudTrail advisory). Enabling optional S3 checks (`--include-s3-checks`) adds **6 optional S3 metadata actions** (**34 total IAM actions** when enabled) and grants **no S3 object-content access** (`s3:ListBucket` / `s3:GetObject` are never requested):
 
 | Service | Default / Optional | Resource Types Checked |
 | --- | --- | --- |
@@ -58,7 +58,7 @@ AWS Clarity v1 inspects **10 core AWS services**, **17 resource types**, and **4
 | **S3** | **Optional (`--include-s3-checks`)** | S3 Buckets (metadata only — no `s3:ListBucket` / `s3:GetObject`) |
 
 ### Known Limitations to Keep in Mind
-- **Unsupported AWS services:** Services outside the 10 listed above (such as EKS, ECS, KMS, Route 53, CloudFront, API Gateway, SQS, SNS, Secrets Manager, and ElastiCache) are **not** inspected and are never marked healthy.
+- **Unsupported AWS services:** Services outside the 10 supported v1 services listed above (9 default service groups plus optional S3)—such as EKS, ECS, KMS, Route 53, CloudFront, API Gateway, SQS, SNS, Secrets Manager, and ElastiCache—are **not** inspected and are never marked healthy.
 - **IAM policy depth:** Inspects attached AWS-managed policy ARNs and inline policy documents, but intentionally does **not** call `iam:GetPolicyVersion`, `iam:ListGroupsForUser`, or `organizations:*` — so it cannot evaluate customer-managed policy document bodies, IAM group-inherited permissions, IAM permission boundaries, or AWS Organizations SCPs.
 - **Account-level S3 Public Access Block:** Evaluates bucket-level Block Public Access only; does not query `s3control:GetPublicAccessBlock`.
 - **CloudWatch alarm types:** Evaluates **metric alarms** only (composite alarms and log alarms are not assessed).
@@ -173,7 +173,7 @@ Choose the authentication option that fits your AWS setup:
    aws sts get-caller-identity --profile my-readonly-profile
    ```
 2. **Dedicated customer-owned least-privilege read-only IAM role (recommended for strict least privilege):**
-   - Inspect the exact 28 default read-only actions via `aws-clarity policy --zero-cost-only` or review [docs/IAM_PERMISSIONS.md](./IAM_PERMISSIONS.md).
+   - Inspect the exact **28 default read-only IAM actions** across the 9 default service groups via `aws-clarity policy --zero-cost-only` (or all **34 IAM actions** including the 6 optional S3 metadata actions via `aws-clarity policy`) and review [docs/IAM_PERMISSIONS.md](./IAM_PERMISSIONS.md).
    - Optionally deploy [`infra/aws-clarity-readonly-role.yaml`](../infra/aws-clarity-readonly-role.yaml) in your own target commercial AWS account using an **exact IAM user ARN or IAM role ARN** as `TrustedPrincipalArn` (leave `IncludeS3Checks=false` initially).
    - Assume it locally with `--role-arn`:
      ```bash
@@ -198,7 +198,7 @@ aws-clarity doctor --profile my-readonly-profile
 Review the output for missing permissions, expired SSO sessions, or network/region reachability issues.
 
 ### Step 6.2 — Run a Default Zero-Request-Charge Scan
-Run the default scan (9 zero-request-charge services; S3 intentionally skipped as `SKIPPED_OPTIONAL`):
+Run the default scan (**9 default zero-request-charge service groups** using **28 default read-only IAM actions**; S3, the optional tenth supported service, is disabled by default and marked `SKIPPED_OPTIONAL`):
 
 ```bash
 aws-clarity scan --profile my-readonly-profile --output aws-clarity-report.json
@@ -245,7 +245,7 @@ If you later choose to evaluate S3 bucket configuration (`S3-002` through `S3-00
 aws-clarity scan --profile my-readonly-profile --include-s3-checks --output aws-clarity-report.json
 ```
 
-- **Exact API calls:** `1 × s3:ListAllMyBuckets` (LIST) plus `5 × GetBucket*` metadata calls per bucket (`GetBucketLocation`, `GetBucketPolicyStatus`, `GetBucketAcl`, `GetEncryptionConfiguration`, `GetBucketPublicAccessBlock`). Never calls `s3:ListBucket` or `s3:GetObject`.
+- **Exact API calls (6 optional S3 metadata actions; 34 total IAM actions when explicitly enabled):** `1 × s3:ListAllMyBuckets` (LIST) plus `5 × GetBucket*` metadata calls per bucket (`GetBucketLocation`, `GetBucketPolicyStatus`, `GetBucketAcl`, `GetEncryptionConfiguration`, `GetBucketPublicAccessBlock`). Never grants or calls S3 object-content or object-listing operations (`s3:ListBucket` or `s3:GetObject`).
 - **Possible AWS request charges:** Outside an account's 12-month S3 Free Tier (2,000 LIST / 20,000 GET requests/month), standard AWS list pricing is `$0.005 / 1,000 LIST` and `$0.0004 / 1,000 GET` requests (for example, `~$0.00004` for 20 buckets). The CLI prompts for explicit confirmation before running S3 checks.
 
 ---
