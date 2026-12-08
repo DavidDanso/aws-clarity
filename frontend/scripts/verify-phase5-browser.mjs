@@ -341,31 +341,37 @@ try {
     "SetupScreen must display the Security Assurance and Limitations disclosure visibly"
   );
 
-  // Expand Step 1 Verify Before Installing disclosure & verify checksum commands
-  await page.locator('button:has-text("Verify Before Installing")').click();
+  // Expand Step 1 Verify the download's integrity disclosure & verify checksum commands
+  await page.locator(`button:has-text("Verify the download's integrity")`).click();
   const step1VerifiedText = await page.locator("#step-1-panel").innerText();
-  assert.ok(step1VerifiedText.includes("shasum -a 256 -c SHA256SUMS.txt"));
-  assert.ok(step1VerifiedText.includes("sha256sum -c SHA256SUMS.txt"));
-  assert.ok(step1VerifiedText.includes("Get-FileHash"));
+  assert.ok(step1VerifiedText.includes("shasum -a 256 -c SHA256SUMS.txt --ignore-missing"));
+  assert.ok(step1VerifiedText.includes("sha256sum -c SHA256SUMS.txt --ignore-missing"));
 
-  // 2. Install-method keyboard tab switching (ArrowRight -> macOS/Linux -> Windows PowerShell)
-  const pipxTab = page.locator("#install-tab-pipx");
-  await pipxTab.focus();
-  await page.keyboard.press("ArrowRight");
-  assert.equal(await page.locator("#install-tab-unix").getAttribute("aria-selected"), "true");
-  await page.keyboard.press("ArrowRight");
-  assert.equal(await page.locator("#install-tab-windows").getAttribute("aria-selected"), "true");
-  assert.ok((await page.locator("#install-panel-windows").innerText()).includes("Scripts\\pip.exe"));
+  // 2. OS-specific installation switcher (macOS / Linux <-> Windows PowerShell; no competing pipx/source tabs)
+  assert.equal(await page.locator("#install-tab-pipx").count(), 0, "Competing pipx tab must not appear");
+  await page.locator("#os-switch-windows").click();
+  assert.equal(await page.locator("#os-switch-windows").getAttribute("aria-pressed"), "true");
+  const step1WinText = await page.locator("#step-1-panel").innerText();
+  assert.ok(step1WinText.includes("Scripts\\pip.exe"));
+  assert.ok(step1WinText.includes("Get-FileHash"));
+  await page.locator("#os-switch-unix").click();
+  assert.equal(await page.locator("#os-switch-unix").getAttribute("aria-pressed"), "true");
 
-  // 3. Advance to Step 2 via manual continuation button, verify Read-only role callout & optional S3 toggle
-  await page.locator('button:has-text("Continue to AWS scan")').click();
+  // 3. Advance to Step 2 (Connect AWS), verify 9 default service groups & inline disclosures
+  await page.locator('button:has-text("Continue to Connect AWS")').click();
   assert.equal(await page.locator("#step-2-trigger").getAttribute("aria-expanded"), "true");
   const step2Text = await page.locator("#step-2-panel").innerText();
-  assert.ok(step2Text.includes("Recommended: use a dedicated read-only role first"));
+  assert.ok(step2Text.includes("nine supported AWS service groups using 28 read-only AWS permissions"));
+  await page.locator('button:has-text("Need to configure read-only AWS access?")').click();
+  assert.ok((await page.locator("#step-2-panel").innerText()).includes("Recommended: use a dedicated read-only role first"));
+
+  // 3a. Advance to Step 3 (Assess & Review), verify optional S3 toggle & offline Wi-Fi guarantee
+  await page.locator('button:has-text("Continue to Run & Review")').click();
+  assert.equal(await page.locator("#step-3-trigger").getAttribute("aria-expanded"), "true");
   await page.locator('button:has-text("Optional S3 checks")').click();
   const s3Box = page.locator("#include-s3-checkbox");
   await s3Box.check();
-  assert.ok((await page.locator("#step-2-panel").innerText()).includes("--include-s3-checks"));
+  assert.ok((await page.locator("#step-3-panel").innerText()).includes("--include-s3-checks"));
 
   // 3b. Jump directly to Step 3 via Hero secondary CTA and verify offline Wi-Fi guarantee
   await page.locator('button:has-text("I already have a report")').click();
