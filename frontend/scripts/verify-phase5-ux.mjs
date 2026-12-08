@@ -60,10 +60,10 @@ assert.ok(setupSrc.includes("aws_clarity-${RELEASE_VERSION}-py3-none-any.whl"));
 assert.ok(setupSrc.includes("aws_clarity-${RELEASE_VERSION}.tar.gz") || setupSrc.includes("aws_clarity-{RELEASE_VERSION}.tar.gz"));
 assert.ok(setupSrc.includes("aws-clarity-local-{RELEASE_VERSION}.tar.gz"));
 
-// 2. Verify Before Installing commands & checksum vs signature clarity
-assert.ok(setupSrc.includes("Verify Before Installing"));
-assert.ok(setupSrc.includes("shasum -a 256 -c SHA256SUMS.txt"));
-assert.ok(setupSrc.includes("sha256sum -c SHA256SUMS.txt"));
+// 2. Verify download integrity commands & checksum vs signature clarity
+assert.ok(setupSrc.includes("Verify the download's integrity"));
+assert.ok(setupSrc.includes("shasum -a 256 -c SHA256SUMS.txt --ignore-missing"));
+assert.ok(setupSrc.includes("sha256sum -c SHA256SUMS.txt --ignore-missing"));
 assert.ok(setupSrc.includes("Get-FileHash"));
 assert.ok(setupSrc.includes("digital signature"));
 
@@ -231,7 +231,7 @@ assert.ok(
     setupFlat.includes("never create permanent AWS access keys"),
   "SetupScreen must display Python 3.10+, AWS CLI v2, and no-permanent-access-keys prerequisites"
 );
-for (const cmd of ["python3 --version", "py --version", "aws --version", "aws configure list-profiles"]) {
+for (const cmd of ["python3 --version", "py --version", "aws --version"]) {
   assert.ok(
     setupSrc.includes(cmd),
     `SetupScreen must include prerequisite verification command: ${cmd}`
@@ -242,15 +242,17 @@ for (const cmd of ["python3 --version", "py --version", "aws --version", "aws co
   );
 }
 
-// 9b. pipx is optional; venv alternatives for macOS/Linux and Windows PowerShell remain available with exact executable paths
+// 9b. Single recommended venv installation path with OS detection + fallback selector (no competing pipx/source options)
 assert.ok(
   !setupFlat.includes("pipx (Recommended)") &&
-    setupFlat.includes("pipx is optional") &&
-    setupFlat.includes("macOS / Linux (venv)") &&
+    !setupFlat.includes("pipx (Optional)") &&
+    !setupFlat.includes("install from a source checkout") &&
+    setupSrc.includes("detectClientOS") &&
+    setupFlat.includes("macOS / Linux") &&
     setupFlat.includes("Windows (PowerShell)") &&
     setupSrc.includes("~/.aws-clarity/bin/aws-clarity version") &&
     setupSrc.includes("aws-clarity.exe"),
-  "SetupScreen must present pipx as optional and keep macOS/Linux and Windows PowerShell venv routes with exact executable paths"
+  "SetupScreen must provide ONE recommended venv wheel path with OS detection and fallback switcher (no competing pipx or source install tabs)"
 );
 assert.ok(
   !gettingStartedFlat.includes("pipx (Recommended)") &&

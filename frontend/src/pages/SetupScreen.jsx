@@ -20,7 +20,8 @@ import TrustModal from "../components/TrustModal";
 const RELEASE_VERSION = "1.1.2";
 const RELEASE_WHEEL_FILE = `aws_clarity-${RELEASE_VERSION}-py3-none-any.whl`;
 const RELEASE_TAG_URL = `https://github.com/DavidDanso/aws-clarity/releases/tag/v${RELEASE_VERSION}`;
-const REPO_CLONE_URL = "https://github.com/DavidDanso/aws-clarity.git";
+const RELEASE_WHEEL_DOWNLOAD_URL = `https://github.com/DavidDanso/aws-clarity/releases/download/v${RELEASE_VERSION}/${RELEASE_WHEEL_FILE}`;
+const RELEASE_CHECKSUMS_DOWNLOAD_URL = `https://github.com/DavidDanso/aws-clarity/releases/download/v${RELEASE_VERSION}/SHA256SUMS.txt`;
 const CANONICAL_WEBSITE_URL = "https://dmydkbmdw1lzr.cloudfront.net";
 
 const DEFAULT_SERVICES = SUPPORTED_SERVICES.filter((svc) => svc !== "S3");
@@ -29,65 +30,76 @@ const TOTAL_RESOURCE_TYPES = SERVICE_COVERAGE_MATRIX.reduce(
   0
 );
 
-const INSTALL_PLATFORMS = [
-  {
-    id: "pipx",
-    label: "pipx",
-    fullLabel: "pipx (Optional)",
-    requirement:
-      "pipx is optional and not pre-installed on most systems. If pipx is unavailable, use the macOS / Linux (venv) or Windows (PowerShell) tab instead.",
-    prereqCmd: "python3 --version\naws --version\naws configure list-profiles",
-    workingDirNote:
-      "Run from the folder where you downloaded the wheel (for example, cd ~/Downloads).",
-    releaseWheelCmd: `pipx install ./${RELEASE_WHEEL_FILE}`,
-    sourceCmd: `git clone ${REPO_CLONE_URL}\ncd aws-clarity\npipx install .`,
-    verifyCmd: "aws-clarity version",
-    cliPrefix: "aws-clarity",
-  },
-  {
+const DEFAULT_SERVICE_GROUPS = [
+  { name: "EC2", summary: "Instances, Elastic IPs, and security groups" },
+  { name: "VPC", summary: "VPCs, Internet Gateways, and NAT Gateways" },
+  { name: "EBS", summary: "Volumes and self-owned snapshots" },
+  { name: "IAM", summary: "Users, roles, policy metadata, MFA, and key age" },
+  { name: "Lambda", summary: "Function runtime and configuration metadata" },
+  { name: "RDS", summary: "Database instance configuration" },
+  { name: "DynamoDB", summary: "Table configuration metadata" },
+  { name: "CloudWatch", summary: "Metric alarms and log-group retention" },
+  { name: "CloudTrail", summary: "Trail configuration and logging status" },
+];
+
+const OS_INSTALL_CONFIG = {
+  unix: {
     id: "unix",
     label: "macOS / Linux",
-    fullLabel: "macOS / Linux (venv)",
-    requirement: "Uses Python 3.10+'s built-in venv — no pipx required.",
-    prereqCmd: "python3 --version\naws --version\naws configure list-profiles",
-    workingDirNote:
-      "Run from the folder where you downloaded the wheel (for example, cd ~/Downloads).",
-    releaseWheelCmd: `python3 -m venv ~/.aws-clarity\n~/.aws-clarity/bin/pip install ./${RELEASE_WHEEL_FILE}`,
-    sourceCmd: `git clone ${REPO_CLONE_URL}\ncd aws-clarity\npython3 -m venv ~/.aws-clarity\n~/.aws-clarity/bin/pip install .`,
+    shellLabel: "Terminal (macOS / Linux)",
+    installCmd: `cd ~/Downloads\npython3 -m venv ~/.aws-clarity\n~/.aws-clarity/bin/pip install ./${RELEASE_WHEEL_FILE}`,
     verifyCmd: "~/.aws-clarity/bin/aws-clarity version",
     cliPrefix: "~/.aws-clarity/bin/aws-clarity",
+    prereqNote: "python3 --version && aws --version",
   },
-  {
+  windows: {
     id: "windows",
-    label: "Windows",
-    fullLabel: "Windows (PowerShell)",
-    requirement: "Uses Python 3.10+'s built-in venv in PowerShell — no pipx required.",
-    prereqCmd: "py --version\naws --version\naws configure list-profiles",
-    workingDirNote:
-      'Run from the folder where you downloaded the wheel (for example, Set-Location "$HOME\\Downloads").',
-    releaseWheelCmd: `py -m venv "$HOME\\.aws-clarity"\n& "$HOME\\.aws-clarity\\Scripts\\pip.exe" install .\\${RELEASE_WHEEL_FILE}`,
-    sourceCmd: `git clone ${REPO_CLONE_URL}\ncd aws-clarity\npy -m venv "$HOME\\.aws-clarity"\n& "$HOME\\.aws-clarity\\Scripts\\pip.exe" install .`,
+    label: "Windows (PowerShell)",
+    shellLabel: "PowerShell (Windows)",
+    installCmd: `Set-Location "$HOME\\Downloads"\npy -m venv "$HOME\\.aws-clarity"\n& "$HOME\\.aws-clarity\\Scripts\\pip.exe" install .\\${RELEASE_WHEEL_FILE}`,
     verifyCmd: `& "$HOME\\.aws-clarity\\Scripts\\aws-clarity.exe" version`,
     cliPrefix: `& "$HOME\\.aws-clarity\\Scripts\\aws-clarity.exe"`,
+    prereqNote: "py --version; aws --version",
   },
-];
+};
+
+function detectClientOS() {
+  if (typeof navigator === "undefined") {
+    return { os: "unix", detected: false };
+  }
+  const platform =
+    navigator.userAgentData?.platform ||
+    navigator.platform ||
+    navigator.userAgent ||
+    "";
+  if (/win/i.test(platform)) {
+    return { os: "windows", detected: true };
+  }
+  if (/mac|linux|x11|cros/i.test(platform)) {
+    return { os: "unix", detected: true };
+  }
+  return { os: "unix", detected: false };
+}
 
 const VERIFY_CHECKSUM_COMMANDS = [
   {
     id: "checksum-macos",
     os: "macOS",
-    cmd: "shasum -a 256 -c SHA256SUMS.txt",
-    note: "Run in the download folder containing the wheel and SHA256SUMS.txt. Look for ': OK'.",
+    group: "unix",
+    cmd: "shasum -a 256 -c SHA256SUMS.txt --ignore-missing",
+    note: "Run in your Downloads folder alongside the wheel and SHA256SUMS.txt. Look for ': OK'.",
   },
   {
     id: "checksum-linux",
     os: "Linux",
-    cmd: "sha256sum -c SHA256SUMS.txt",
-    note: "Run in the download folder containing the wheel and SHA256SUMS.txt. Look for ': OK'.",
+    group: "unix",
+    cmd: "sha256sum -c SHA256SUMS.txt --ignore-missing",
+    note: "Run in your Downloads folder alongside the wheel and SHA256SUMS.txt. Look for ': OK'.",
   },
   {
     id: "checksum-windows",
     os: "Windows (PowerShell)",
+    group: "windows",
     cmd: `(Get-FileHash .\\${RELEASE_WHEEL_FILE} -Algorithm SHA256).Hash.ToLower()`,
     note: `Compare the 64-character hex digest against the ${RELEASE_WHEEL_FILE} entry in SHA256SUMS.txt.`,
   },
@@ -98,22 +110,22 @@ const STEPS = [
     id: 1,
     num: "01",
     label: "Install",
-    shortDesc: "Get the local scanner.",
-    panelTitle: "Install the AWS Clarity scanner",
+    shortDesc: "Download & install the local CLI.",
+    panelTitle: "Install AWS Clarity",
   },
   {
     id: 2,
     num: "02",
-    label: "Scan",
-    shortDesc: "Assess supported AWS config.",
-    panelTitle: "Scan your AWS account",
+    label: "Connect",
+    shortDesc: "Use your AWS access & check permissions.",
+    panelTitle: "Connect your AWS account",
   },
   {
     id: 3,
     num: "03",
-    label: "Review",
-    shortDesc: "Import your JSON report.",
-    panelTitle: "Review your assessment",
+    label: "Assess & Review",
+    shortDesc: "Run the scan & open your report.",
+    panelTitle: "Run your assessment and view your results",
   },
 ];
 
@@ -242,12 +254,11 @@ export default function SetupScreen({
 }) {
   const fileInputRef = useRef(null);
   const chooseFileBtnRef = useRef(null);
+  const importDropzoneRef = useRef(null);
   const mainRef = useRef(null);
-  const tabRefs = useRef([]);
   const howItWorksRef = useRef(null);
   const workspaceRef = useRef(null);
   const securityRef = useRef(null);
-  const cfnGuideRef = useRef(null);
 
   // Fresh visits begin on Step 1; navigating from Demo "Import My Report" opens Step 3 directly
   const resolvedInitialStep = [1, 2, 3].includes(initialStep) ? initialStep : 1;
@@ -256,13 +267,13 @@ export default function SetupScreen({
   useEffect(() => {
     if (!focusImportOnMount || resolvedInitialStep !== 3) return;
     const frameId = requestAnimationFrame(() => {
-      const el = workspaceRef.current;
-      if (el) {
+      const targetEl = importDropzoneRef.current || workspaceRef.current;
+      if (targetEl) {
         const prefersReduced =
           typeof window !== "undefined" &&
           window.matchMedia &&
           window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-        el.scrollIntoView({ behavior: prefersReduced ? "auto" : "smooth", block: "start" });
+        targetEl.scrollIntoView({ behavior: prefersReduced ? "auto" : "smooth", block: "center" });
       }
       chooseFileBtnRef.current?.focus({ preventScroll: true });
     });
@@ -273,8 +284,10 @@ export default function SetupScreen({
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [trustModalOpen, setTrustModalOpen] = useState(false);
 
-  // Step 1 & Step 2 controls (preserving exact existing state & behaviour)
-  const [installPlatform, setInstallPlatform] = useState("pipx");
+  // Guided onboarding state (automatic OS detection with simple fallback selector)
+  const initialOS = detectClientOS();
+  const [selectedOS, setSelectedOS] = useState(initialOS.os);
+  const [osDetected] = useState(initialOS.detected);
   const [openPanels, setOpenPanels] = useState({});
   const [includeS3, setIncludeS3] = useState(false);
   const [policyVariant, setPolicyVariant] = useState("default");
@@ -288,11 +301,11 @@ export default function SetupScreen({
   const [copiedKey, setCopiedKey] = useState(null);
   const [statusAnnouncement, setStatusAnnouncement] = useState("");
 
-  const activePlatform =
-    INSTALL_PLATFORMS.find((p) => p.id === installPlatform) || INSTALL_PLATFORMS[0];
+  const activeOS = OS_INSTALL_CONFIG[selectedOS] || OS_INSTALL_CONFIG.unix;
   const s3Flag = includeS3 ? " --include-s3-checks" : "";
-  const doctorCommand = `${activePlatform.cliPrefix} doctor${s3Flag}`;
-  const scanCommand = `${activePlatform.cliPrefix} scan${s3Flag} --output aws-clarity-report.json`;
+  const doctorCommand = `${activeOS.cliPrefix} doctor`;
+  const scanCommand = `${activeOS.cliPrefix} scan${s3Flag} --output aws-clarity-report.json`;
+  const provenanceCommand = `gh attestation verify ${RELEASE_WHEEL_FILE} --repo DavidDanso/aws-clarity`;
 
   const activePolicyJson =
     policyVariant === "with-s3" ? IAM_POLICY_JSON : IAM_POLICY_DEFAULT_JSON;
@@ -305,20 +318,13 @@ export default function SetupScreen({
     setOpenPanels((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
-  const openCfnGuide = () => {
-    setOpenPanels((prev) => ({ ...prev, "cfn-guide": true }));
-    requestAnimationFrame(() => {
-      scrollToElement(cfnGuideRef.current);
-    });
-  };
-
-  const scrollToElement = (el) => {
+  const scrollToElement = (el, block = "start") => {
     if (!el) return;
     const prefersReduced =
       typeof window !== "undefined" &&
       window.matchMedia &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    el.scrollIntoView({ behavior: prefersReduced ? "auto" : "smooth", block: "start" });
+    el.scrollIntoView({ behavior: prefersReduced ? "auto" : "smooth", block });
   };
 
   const selectStep = (stepNumber, { scroll = false, focusImport = false } = {}) => {
@@ -327,11 +333,11 @@ export default function SetupScreen({
     setStatusAnnouncement(`Step ${meta.num}: ${meta.panelTitle}.`);
     if (scroll || focusImport) {
       requestAnimationFrame(() => {
-        if (scroll) {
-          scrollToElement(workspaceRef.current);
-        }
         if (focusImport) {
+          scrollToElement(importDropzoneRef.current || workspaceRef.current, "center");
           chooseFileBtnRef.current?.focus({ preventScroll: true });
+        } else if (scroll) {
+          scrollToElement(workspaceRef.current, "start");
         }
       });
     }
@@ -348,19 +354,10 @@ export default function SetupScreen({
     }
   };
 
-  const handleTabKeyDown = (e, idx) => {
-    let nextIdx = null;
-    if (e.key === "ArrowRight") nextIdx = (idx + 1) % INSTALL_PLATFORMS.length;
-    else if (e.key === "ArrowLeft")
-      nextIdx = (idx - 1 + INSTALL_PLATFORMS.length) % INSTALL_PLATFORMS.length;
-    else if (e.key === "Home") nextIdx = 0;
-    else if (e.key === "End") nextIdx = INSTALL_PLATFORMS.length - 1;
-
-    if (nextIdx !== null) {
-      e.preventDefault();
-      setInstallPlatform(INSTALL_PLATFORMS[nextIdx].id);
-      tabRefs.current[nextIdx]?.focus();
-    }
+  const handleOSChange = (osId) => {
+    setSelectedOS(osId);
+    const nextOS = OS_INSTALL_CONFIG[osId] || OS_INSTALL_CONFIG.unix;
+    setStatusAnnouncement(`Showing installation and CLI commands for ${nextOS.label}.`);
   };
 
   const processSelectedFile = async (file) => {
@@ -738,27 +735,43 @@ export default function SetupScreen({
           </ul>
         </section>
 
-        {/* D. Unified Onboarding Workspace (One Step Navigation + One Active Panel) */}
+        {/* D. Unified Guided 3-Step Onboarding Workspace */}
         <section
           ref={workspaceRef}
           id="onboarding-workspace"
           aria-labelledby="workspace-heading"
           className="py-12 sm:py-16 space-y-6"
         >
-          <div className="space-y-1.5">
-            <h2
-              id="workspace-heading"
-              className="text-2xl sm:text-[2rem] font-bold text-white tracking-tight"
-            >
-              Run your AWS assessment
-            </h2>
-            <p className="text-base text-slate-300 max-w-[65ch]">
-              Install the scanner, inspect supported AWS configuration, then review your report.
-            </p>
+          <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
+            <div className="space-y-1.5">
+              <h2
+                id="workspace-heading"
+                className="text-2xl sm:text-[2rem] font-bold text-white tracking-tight"
+              >
+                Run your AWS assessment
+              </h2>
+              <p className="text-base text-slate-300 max-w-[65ch]">
+                Three steps from install to results. Everything runs locally on your computer.
+              </p>
+            </div>
+
+            {onExploreDemo && (
+              <p className="text-sm text-slate-300 md:text-right max-w-md">
+                New to AWS or just exploring?{" "}
+                <button
+                  type="button"
+                  onClick={onExploreDemo}
+                  className="text-teal-300 hover:text-teal-200 font-medium underline underline-offset-4 bg-transparent border-0 p-0 cursor-pointer"
+                >
+                  Try the Live Demo first
+                </button>
+                . No AWS account or installation required.
+              </p>
+            )}
           </div>
 
           {/* Primary Workspace Container */}
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/50 overflow-hidden lg:grid lg:grid-cols-[276px_minmax(0,1fr)]">
+          <div className="rounded-2xl border border-slate-800 bg-slate-900/50 overflow-hidden lg:grid lg:grid-cols-[264px_minmax(0,1fr)]">
             {/* Step Navigation Rail (Horizontal 3-up on <lg; Top-Anchored Vertical Rail on lg+) */}
             <div
               aria-label="Assessment steps"
@@ -775,7 +788,7 @@ export default function SetupScreen({
                     aria-expanded={isActive}
                     aria-controls={`step-${step.id}-panel`}
                     onClick={() => selectStep(step.id)}
-                    className={`clarity-step-btn text-left px-3.5 py-4 sm:px-5 sm:py-5 lg:px-6 lg:py-5 lg:last:border-b lg:last:border-slate-800/80 transition-colors cursor-pointer border-0 flex flex-col justify-center ${
+                    className={`clarity-step-btn text-left px-3 py-4 sm:px-5 sm:py-5 lg:px-6 lg:py-5 lg:last:border-b lg:last:border-slate-800/80 transition-colors cursor-pointer border-0 flex flex-col justify-center ${
                       isActive
                         ? "bg-slate-900/90 text-white"
                         : "bg-transparent text-slate-300 hover:bg-slate-900/45 hover:text-white"
@@ -812,176 +825,155 @@ export default function SetupScreen({
               <div
                 id="step-1-panel"
                 hidden={activeStep !== 1}
-                className="space-y-6 max-w-[74ch]"
+                className="space-y-6 max-w-[70ch]"
               >
                 <div className="space-y-2">
                   <p className="text-xs font-mono font-semibold uppercase tracking-wider text-teal-300">
-                    Step 01 — Local Scanner
+                    Step 01 of 03
                   </p>
                   <h3 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
-                    Install the AWS Clarity scanner
+                    Install AWS Clarity
                   </h3>
                   <p className="text-base text-slate-300 leading-relaxed">
-                    The scanner runs on your computer. It is the component that communicates with
-                    AWS and creates your assessment report.
+                    The scanner runs on your computer—never in our cloud. It talks directly to AWS
+                    and saves your assessment report locally.
                   </p>
                 </div>
 
-                {/* Release Metadata & Download Link */}
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 py-3 border-y border-slate-800/80 text-sm text-slate-300">
-                  <div>
-                    <strong className="text-white">
-                      Published release: AWS Clarity CLI v{RELEASE_VERSION}
-                    </strong>
-                    <span className="text-slate-400">
-                      {" "}
-                      · Python 3.10+ · AWS CLI v2 · Existing AWS profile or SSO session
-                    </span>
+                {/* Compact Prerequisites Line */}
+                <p className="text-sm text-slate-300 leading-relaxed py-3 border-y border-slate-800/80">
+                  <strong className="text-white">What you need:</strong> Python 3.10+, AWS CLI v2,
+                  and an existing authorized AWS profile or AWS SSO session.{" "}
+                  <span className="text-slate-400">
+                    Published release: AWS Clarity CLI v{RELEASE_VERSION}.
+                  </span>
+                </p>
+
+                {/* 1. Direct Download Action */}
+                <div className="space-y-2.5">
+                  <p className="text-base font-semibold text-white">
+                    1. Download the v{RELEASE_VERSION} scanner package
+                  </p>
+                  <p className="text-sm sm:text-[15px] text-slate-300 leading-relaxed">
+                    Save the official release file (<code className="text-teal-300">{RELEASE_WHEEL_FILE}</code>)
+                    to your Downloads folder. It contains the complete read-only local scanner.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-0.5">
+                    <a
+                      href={RELEASE_WHEEL_DOWNLOAD_URL}
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center justify-center min-h-[44px] px-5 py-2.5 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 text-sm sm:text-base font-bold transition-colors"
+                    >
+                      Download AWS Clarity v{RELEASE_VERSION} (.whl)
+                    </a>
+                    <a
+                      href={RELEASE_TAG_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-sm text-slate-300 hover:text-white underline underline-offset-4"
+                    >
+                      View release v{RELEASE_VERSION} on GitHub
+                    </a>
                   </div>
-                  <a
-                    href={RELEASE_TAG_URL}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-teal-300 hover:text-teal-200 font-medium underline underline-offset-4 shrink-0"
-                  >
-                    Download v{RELEASE_VERSION} on GitHub →
-                  </a>
                 </div>
 
-                {/* Focused First-Time Prerequisites */}
-                <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 space-y-3 text-sm text-slate-300">
-                  <div className="space-y-1">
-                    <p className="font-semibold text-white">Before you start</p>
-                    <ul className="list-disc pl-5 space-y-1 leading-relaxed">
-                      <li>
-                        <strong className="text-slate-100">Python 3.10+</strong> is required.
-                      </li>
-                      <li>
-                        <strong className="text-slate-100">AWS CLI v2</strong> is required for the
-                        documented AWS CLI profile and IAM Identity Center (
-                        <code className="text-slate-100">aws sso login</code>) workflows.
-                      </li>
-                      <li>
-                        Use an <strong className="text-slate-100">existing authorized AWS CLI profile or IAM Identity Center session</strong>{" "}
-                        — never create permanent AWS access keys for AWS Clarity.
-                      </li>
-                      <li>
-                        <strong className="text-slate-100">
-                          <code className="text-slate-100">pipx</code> is optional
-                        </strong>{" "}
-                        and not universally installed. Built-in Python{" "}
-                        <code className="text-slate-100">venv</code> tabs below work without{" "}
-                        <code className="text-slate-100">pipx</code>.
-                      </li>
-                    </ul>
+                {/* 2. One Recommended Install Command (OS-Detected with Quiet Fallback Selector) */}
+                <div className="space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                    <p className="text-base font-semibold text-white">
+                      2. Install it in your terminal
+                    </p>
+                    <div
+                      role="group"
+                      aria-label="Operating system instructions"
+                      className="inline-flex items-center gap-1 self-start sm:self-auto rounded-lg border border-slate-800 bg-slate-950/80 p-0.5 text-xs"
+                    >
+                      <button
+                        id="os-switch-unix"
+                        type="button"
+                        aria-pressed={selectedOS === "unix"}
+                        onClick={() => handleOSChange("unix")}
+                        className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer border-0 ${
+                          selectedOS === "unix"
+                            ? "bg-slate-800 text-teal-300"
+                            : "bg-transparent text-slate-400 hover:text-slate-200"
+                        }`}
+                      >
+                        macOS / Linux
+                      </button>
+                      <button
+                        id="os-switch-windows"
+                        type="button"
+                        aria-pressed={selectedOS === "windows"}
+                        onClick={() => handleOSChange("windows")}
+                        className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer border-0 ${
+                          selectedOS === "windows"
+                            ? "bg-slate-800 text-teal-300"
+                            : "bg-transparent text-slate-400 hover:text-slate-200"
+                        }`}
+                      >
+                        Windows (PowerShell)
+                      </button>
+                    </div>
                   </div>
+                  <p className="text-sm text-slate-300 leading-relaxed">
+                    {osDetected
+                      ? `Showing commands for ${activeOS.label}.`
+                      : `Select your operating system above if needed.`}{" "}
+                    This installs AWS Clarity into its own isolated folder on your computer using
+                    Python&apos;s built-in <code className="text-slate-100">venv</code>.
+                  </p>
                   <CommandBlock
-                    label={`Check prerequisites (${activePlatform.label})`}
-                    command={activePlatform.prereqCmd}
-                    copyKey={`prereq-${activePlatform.id}`}
+                    label={activeOS.shellLabel}
+                    command={activeOS.installCmd}
+                    copyKey={`install-${activeOS.id}`}
                     copiedKey={copiedKey}
                     onCopy={handleCopy}
-                    copyAriaLabel={`${activePlatform.fullLabel} prerequisite check commands`}
+                    copyAriaLabel={`${activeOS.label} install command`}
                   />
                 </div>
 
-                {/* Platform Selector Tabs (preserves exact existing tablist & keyboard handling) */}
-                <div className="space-y-4">
-                  <div
-                    role="tablist"
-                    aria-label="Choose your installation method"
-                    className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-slate-800"
-                  >
-                    {INSTALL_PLATFORMS.map((tab, idx) => {
-                      const selected = installPlatform === tab.id;
-                      return (
-                        <button
-                          key={tab.id}
-                          ref={(el) => {
-                            tabRefs.current[idx] = el;
-                          }}
-                          type="button"
-                          role="tab"
-                          id={`install-tab-${tab.id}`}
-                          aria-controls={`install-panel-${tab.id}`}
-                          aria-selected={selected}
-                          tabIndex={selected ? 0 : -1}
-                          onClick={() => setInstallPlatform(tab.id)}
-                          onKeyDown={(e) => handleTabKeyDown(e, idx)}
-                          className={`clarity-tab shrink-0 px-3.5 py-2.5 text-sm font-medium cursor-pointer bg-transparent border-0 transition-colors whitespace-nowrap ${
-                            selected ? "text-teal-300" : "text-slate-400 hover:text-slate-200"
-                          }`}
-                        >
-                          {tab.fullLabel}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {INSTALL_PLATFORMS.map((tab) => {
-                    const selected = installPlatform === tab.id;
-                    return (
-                      <div
-                        key={tab.id}
-                        id={`install-panel-${tab.id}`}
-                        role="tabpanel"
-                        aria-labelledby={`install-tab-${tab.id}`}
-                        hidden={!selected}
-                        className="space-y-4"
-                      >
-                        <p className="text-sm sm:text-[15px] text-slate-300 leading-relaxed">
-                          Download <code className="text-teal-300">{RELEASE_WHEEL_FILE}</code> from{" "}
-                          <a
-                            href={RELEASE_TAG_URL}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-teal-300 hover:text-teal-200 underline underline-offset-2"
-                          >
-                            GitHub Release v{RELEASE_VERSION}
-                          </a>
-                          . {tab.workingDirNote} {tab.requirement}
-                        </p>
-
-                        <CommandBlock
-                          label="Install from downloaded release wheel"
-                          command={tab.releaseWheelCmd}
-                          copyKey={`wheel-${tab.id}`}
-                          copiedKey={copiedKey}
-                          onCopy={handleCopy}
-                          copyAriaLabel={`${tab.fullLabel} install command`}
-                        />
-
-                        <p className="text-sm text-slate-300 leading-relaxed">
-                          Verify using this method&apos;s executable path:{" "}
-                          <code className="text-slate-100">{tab.verifyCmd}</code> — it prints{" "}
-                          <code className="text-teal-300">
-                            aws-clarity {RELEASE_VERSION} (local-first, read-only, zero telemetry)
-                          </code>
-                          . Next, authenticate your existing AWS profile (for example,{" "}
-                          <code className="text-slate-100">
-                            aws sso login --profile your-profile
-                          </code>{" "}
-                          and{" "}
-                          <code className="text-slate-100">
-                            aws sts get-caller-identity --profile your-profile
-                          </code>
-                          ) before Step 2.
-                        </p>
-                      </div>
-                    );
-                  })}
+                {/* 3. Simple Verification Command */}
+                <div className="space-y-2.5">
+                  <p className="text-base font-semibold text-white">
+                    3. Confirm the scanner is ready
+                  </p>
+                  <CommandBlock
+                    label="Verify installation"
+                    command={activeOS.verifyCmd}
+                    copyKey={`verify-${activeOS.id}`}
+                    copiedKey={copiedKey}
+                    onCopy={handleCopy}
+                    copyAriaLabel={`${activeOS.label} verification command`}
+                  />
+                  <p className="text-sm text-slate-300 leading-relaxed">
+                    You should see:{" "}
+                    <code className="text-teal-300">
+                      aws-clarity {RELEASE_VERSION} (local-first, read-only, zero telemetry)
+                    </code>
+                    . If Python or AWS CLI is missing, check{" "}
+                    <code className="text-slate-100">{activeOS.prereqNote}</code>.
+                  </p>
                 </div>
 
-                {/* Advanced Installation & Release Verification Disclosures */}
+                {/* Compact Integrity Verification Disclosure */}
                 <div className="border-y border-slate-800/80">
                   <InlineDisclosure
-                    title="Verify Before Installing (SHA-256 checksums & build provenance)"
-                    subtitle="Check download integrity against SHA256SUMS.txt or GitHub SLSA provenance"
+                    title="Verify the download's integrity"
+                    subtitle="Optional SHA-256 checksum and GitHub SLSA build provenance checks"
                     isOpen={Boolean(openPanels["verify-release"])}
                     onToggle={() => togglePanel("verify-release")}
                   >
                     <p>
-                      Published v{RELEASE_VERSION} assets on{" "}
+                      Before installing, you can verify that your download matches the official{" "}
+                      <a
+                        href={RELEASE_CHECKSUMS_DOWNLOAD_URL}
+                        rel="noopener noreferrer"
+                        className="text-teal-300 hover:text-teal-200 underline underline-offset-2"
+                      >
+                        SHA256SUMS.txt
+                      </a>{" "}
+                      manifest from{" "}
                       <a
                         href={RELEASE_TAG_URL}
                         target="_blank"
@@ -989,8 +981,9 @@ export default function SetupScreen({
                         className="text-teal-300 hover:text-teal-200 underline underline-offset-2"
                       >
                         GitHub Release v{RELEASE_VERSION}
-                      </a>{" "}
-                      include <code className="text-slate-100">{RELEASE_WHEEL_FILE}</code>,{" "}
+                      </a>
+                      . Release assets include{" "}
+                      <code className="text-slate-100">{RELEASE_WHEEL_FILE}</code>,{" "}
                       <code className="text-slate-100">aws_clarity-{RELEASE_VERSION}.tar.gz</code>,{" "}
                       <code className="text-slate-100">
                         aws-clarity-local-{RELEASE_VERSION}.tar.gz
@@ -998,542 +991,200 @@ export default function SetupScreen({
                       , and <code className="text-slate-100">SHA256SUMS.txt</code>.
                     </p>
                     <p>
-                      A SHA-256 checksum verifies download integrity against the manifest — it is{" "}
-                      <strong>not</strong> a cryptographic digital signature. You can also verify
-                      GitHub Actions SLSA build provenance with{" "}
-                      <code className="text-slate-100">
-                        gh attestation verify {RELEASE_WHEEL_FILE} --repo DavidDanso/aws-clarity
-                      </code>
-                      .
+                      A SHA-256 checksum verifies download integrity against the release manifest —
+                      it is <strong>not</strong> a cryptographic digital signature.
                     </p>
                     <div className="space-y-3 pt-1">
-                      {VERIFY_CHECKSUM_COMMANDS.map((item) => (
-                        <div key={item.id} className="space-y-1">
-                          <CommandBlock
-                            label={item.os}
-                            command={item.cmd}
-                            copyKey={item.id}
-                            copiedKey={copiedKey}
-                            onCopy={handleCopy}
-                            copyAriaLabel={`${item.os} checksum command`}
-                          />
-                          <p className="text-xs text-slate-400">{item.note}</p>
-                        </div>
-                      ))}
+                      {VERIFY_CHECKSUM_COMMANDS.filter((item) => item.group === selectedOS).map(
+                        (item) => (
+                          <div key={item.id} className="space-y-1">
+                            <CommandBlock
+                              label={item.os}
+                              command={item.cmd}
+                              copyKey={item.id}
+                              copiedKey={copiedKey}
+                              onCopy={handleCopy}
+                              copyAriaLabel={`${item.os} checksum command`}
+                            />
+                            <p className="text-xs text-slate-400">{item.note}</p>
+                          </div>
+                        )
+                      )}
                     </div>
-                  </InlineDisclosure>
-
-                  <InlineDisclosure
-                    title="Alternative: install from a source checkout"
-                    subtitle="Builds locally from Git instead of installing the verified published wheel"
-                    isOpen={Boolean(openPanels["alt-install"])}
-                    onToggle={() => togglePanel("alt-install")}
-                  >
-                    <p>
-                      Installing from a cloned checkout builds directly from repository source and
-                      is distinct from installing the checksummed{" "}
-                      <code className="text-slate-100">v{RELEASE_VERSION}</code> release wheel.
-                      Avoid older <code className="text-slate-100">v1.0.0</code>, which predates
-                      the read-only API allowlist, root-account block, and pre-scan confirmation.
-                    </p>
-                    <CommandBlock
-                      label={`${activePlatform.fullLabel} source checkout`}
-                      command={activePlatform.sourceCmd}
-                      copyKey={`source-${activePlatform.id}`}
-                      copiedKey={copiedKey}
-                      onCopy={handleCopy}
-                      copyAriaLabel={`${activePlatform.fullLabel} source install command`}
-                    />
+                    <div className="space-y-1.5 pt-2">
+                      <p className="text-sm text-slate-200 font-medium">
+                        Optional: verify GitHub SLSA build provenance
+                      </p>
+                      <p className="text-xs text-slate-400">
+                        Only if you already use GitHub CLI (<code className="text-slate-200">gh</code>) — installing{" "}
+                        <code className="text-slate-200">gh</code> is not required to use AWS Clarity.
+                      </p>
+                      <CommandBlock
+                        label="SLSA provenance check (optional)"
+                        command={provenanceCommand}
+                        copyKey="slsa-verify"
+                        copiedKey={copiedKey}
+                        onCopy={handleCopy}
+                        copyAriaLabel="GitHub SLSA provenance verification command"
+                      />
+                    </div>
                   </InlineDisclosure>
                 </div>
 
-                {/* Manual Continuation Row */}
+                {/* Manual Continuation Row (No Fake Completion Indicator) */}
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pt-1">
                   <p className="text-sm text-slate-400">
-                    Installation happens locally; this website cannot detect whether the CLI is
-                    installed.
+                    Installation runs on your computer; this website cannot detect when it completes.
                   </p>
                   <button
                     type="button"
                     onClick={() => selectStep(2, { scroll: true })}
-                    className="w-full sm:w-auto min-h-[44px] px-5 py-2.5 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 text-sm sm:text-base font-bold transition-colors cursor-pointer shrink-0"
+                    className="w-full sm:w-auto min-h-[44px] px-5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white text-sm sm:text-base font-semibold transition-colors cursor-pointer shrink-0"
                   >
-                    Continue to AWS scan →
+                    Continue to Connect AWS →
                   </button>
                 </div>
               </div>
 
-              {/* ==================== STEP 2: SCAN ==================== */}
+              {/* ==================== STEP 2: CONNECT ==================== */}
               <div
                 id="step-2-panel"
                 hidden={activeStep !== 2}
-                className="space-y-6 max-w-[74ch]"
+                className="space-y-6 max-w-[70ch]"
               >
                 <div className="space-y-2">
                   <p className="text-xs font-mono font-semibold uppercase tracking-wider text-teal-300">
-                    Step 02 — Read-Only Local Scan
+                    Step 02 of 03
                   </p>
                   <h3 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
-                    Scan your AWS account
+                    Connect your AWS account
                   </h3>
                   <p className="text-base text-slate-300 leading-relaxed">
-                    Use an AWS identity already configured on your computer to assess the services
-                    supported by AWS Clarity.
+                    AWS Clarity never asks you to paste credentials into this website. It uses an
+                    authorized AWS connection already configured on your computer.
                   </p>
                 </div>
 
-                {/* Clear 5-part Sequence */}
-                <ol className="space-y-5">
-                  <li className="space-y-1.5">
-                    <p className="text-base font-semibold text-white">
-                      1. Use a configured local AWS identity
-                    </p>
-                    <p className="text-sm sm:text-[15px] text-slate-300 leading-relaxed">
-                      AWS Clarity uses the standard local AWS SDK credential chain — your existing
-                      AWS CLI default profile, a named profile (
-                      <code className="text-slate-100">--profile name</code>), or a local role
-                      assumption (<code className="text-slate-100">--role-arn</code> with optional{" "}
-                      <code className="text-slate-100">--external-id</code>). If your profile uses
-                      AWS IAM Identity Center (SSO) and needs a fresh session, sign in first with{" "}
-                      <code className="text-slate-100">
-                        aws sso login --profile your-profile
-                      </code>
-                      .
-                    </p>
-                  </li>
-
-                  <li className="space-y-2">
-                    <p className="text-base font-semibold text-white">
-                      2. Verify identity and read-only permissions
-                    </p>
-                    <p className="text-sm sm:text-[15px] text-slate-300 leading-relaxed">
-                      Confirm your active account, enabled regions, and read permissions before
-                      scanning (append <code className="text-slate-100">--profile name</code> if
-                      using a named profile).
-                    </p>
-                    <CommandBlock
-                      label="Permission check"
-                      command={doctorCommand}
-                      copyKey="doctor-cmd"
-                      copiedKey={copiedKey}
-                      onCopy={handleCopy}
-                      copyAriaLabel="Doctor permission check command"
-                    />
-                  </li>
-
-                  <li className="space-y-2">
-                    <p className="text-base font-semibold text-white">
-                      3. Run the assessment
-                    </p>
-                    <p className="text-sm sm:text-[15px] text-slate-300 leading-relaxed">
-                      Assesses {DEFAULT_SERVICES.length} default AWS services using{" "}
-                      {DEFAULT_ZERO_COST_IAM_ACTIONS.length} read-only control-plane APIs and skips
-                      S3 unless you opt in below.
-                    </p>
-                    <div className="space-y-1.5">
-                      <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                        Scan command
-                      </p>
-                      <div className="relative rounded-xl bg-slate-950 border border-slate-800 px-4 py-3.5 pr-28">
-                        <pre
-                          tabIndex={0}
-                          className="text-sm text-slate-100 font-mono overflow-x-auto leading-relaxed"
-                        >
-                          <span>{activePlatform.cliPrefix} scan</span>
-                          {includeS3 && (
-                            <span className="mx-1 px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/40 text-sky-200 font-semibold">
-                              --include-s3-checks
-                            </span>
-                          )}
-                          <span> --output aws-clarity-report.json</span>
-                        </pre>
-                        <button
-                          type="button"
-                          onClick={() => handleCopy("scan-cmd", scanCommand, "Scan command")}
-                          className="absolute top-2.5 right-2.5 min-h-[34px] text-xs font-medium px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 cursor-pointer transition-colors"
-                        >
-                          {copiedKey === "scan-cmd" ? "Copied ✓" : "Copy"}
-                        </button>
-                      </div>
-                    </div>
-                  </li>
-
-                  <li className="space-y-1">
-                    <p className="text-base font-semibold text-white">
-                      4. Review the pre-scan confirmation
-                    </p>
-                    <p className="text-sm sm:text-[15px] text-slate-300 leading-relaxed">
-                      Before calling any service collector, the CLI displays your masked account
-                      ID, caller ARN, credential source, target regions, service scope, and AWS fee
-                      information so you can verify or cancel.
-                    </p>
-                  </li>
-
-                  <li className="space-y-1">
-                    <p className="text-base font-semibold text-white">
-                      5. Confirm and generate the JSON report
-                    </p>
-                    <p className="text-sm sm:text-[15px] text-slate-300 leading-relaxed">
-                      Confirm <code className="text-slate-100">y</code> to run the assessment and
-                      write <code className="text-slate-100">aws-clarity-report.json</code> on your
-                      computer (mode <code className="text-slate-100">0600</code> on macOS/Linux).
-                      Nothing in AWS is intentionally modified.
-                    </p>
-                  </li>
-                </ol>
-
-                {/* Prominent, Clean Left-Accented Least-Privilege Security Guidance */}
-                <div className="border-l-2 border-amber-400/70 pl-4 py-1 space-y-2 text-sm sm:text-[15px]">
-                  <p className="font-semibold text-amber-200">
-                    Recommended: use a dedicated read-only role first
+                {/* Plain-English Explanation of Existing AWS Access */}
+                <div className="space-y-2 text-sm sm:text-[15px] text-slate-300 leading-relaxed">
+                  <p>
+                    An <strong className="text-white">AWS CLI profile</strong> is a saved connection
+                    to an AWS account on your computer; an{" "}
+                    <strong className="text-white">AWS SSO (IAM Identity Center) session</strong> is
+                    a temporary sign-in managed by your organization. Use a commercial AWS account (
+                    <code className="text-slate-100">arn:aws:...</code>) you own or have explicit
+                    permission to assess—never create permanent AWS access keys for AWS Clarity.
                   </p>
-                  <p className="text-slate-200 leading-relaxed">
-                    The scanner performs read-only AWS API operations. You remain responsible for
-                    the permissions attached to your AWS identity. Use a dedicated least-privilege
-                    identity wherever possible — root credentials are refused by default, a role
-                    with <code className="text-slate-100">ReadOnly</code> in its name does not
-                    establish its actual permissions, and AWS Clarity cannot prove your
-                    identity&apos;s complete effective IAM permissions.
+                  <p className="text-slate-400">
+                    If you do not already have read-only access, your AWS administrator can provide
+                    it.{" "}
+                    <span className="text-slate-300">
+                      Recommended: use a dedicated read-only role first
+                    </span>{" "}
+                    when assessing shared or production accounts (creating a new role is optional,
+                    not mandatory for everyone).
                   </p>
-                  <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 pt-0.5 text-sm">
-                    <a
-                      href="https://github.com/DavidDanso/aws-clarity/blob/main/docs/IAM_PERMISSIONS.md"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-teal-300 hover:text-teal-200 font-medium underline underline-offset-4"
-                    >
-                      View IAM policy
-                    </a>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        downloadLocalFile(
-                          "aws-clarity-readonly-policy-default.json",
-                          `${IAM_POLICY_DEFAULT_JSON}\n`,
-                          "application/json;charset=utf-8;"
-                        )
-                      }
-                      className="text-teal-300 hover:text-teal-200 font-medium underline underline-offset-4 bg-transparent border-0 p-0 cursor-pointer"
-                    >
-                      Download default policy JSON
-                    </button>
-                    <button
-                      type="button"
-                      onClick={openCfnGuide}
-                      className="text-teal-300 hover:text-teal-200 font-medium underline underline-offset-4 bg-transparent border-0 p-0 cursor-pointer"
-                    >
-                      Guided CloudFormation setup
-                    </button>
-                    <a
-                      href="https://github.com/DavidDanso/aws-clarity/blob/main/infra/aws-clarity-readonly-role.yaml"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-slate-200 hover:text-white font-medium underline underline-offset-4"
-                    >
-                      View YAML template
-                    </a>
+                </div>
+
+                {/* Compact 9 Default Service Groups Overview */}
+                <div className="space-y-3 py-4 border-y border-slate-800/80">
+                  <div className="space-y-1">
+                    <p className="text-sm font-semibold text-white">
+                      What AWS Clarity checks by default
+                    </p>
+                    <p className="text-sm text-slate-300 leading-relaxed">
+                      AWS Clarity checks nine supported AWS service groups using{" "}
+                      {DEFAULT_ZERO_COST_IAM_ACTIONS.length} read-only AWS permissions. It inspects
+                      supported configuration and resource metadata, not your application data.
+                    </p>
                   </div>
+                  <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-2.5 pt-1 text-sm">
+                    {DEFAULT_SERVICE_GROUPS.map((svc) => (
+                      <li key={svc.name} className="leading-snug">
+                        <strong className="text-teal-300 font-semibold">{svc.name}:</strong>{" "}
+                        <span className="text-slate-300">{svc.summary}.</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="text-xs text-slate-400 pt-1">
+                    No write, delete, stop, or modify actions are requested. S3 checks are excluded
+                    from the default scan (and S3 object contents are never read).
+                  </p>
                 </div>
 
-                {/* Expandable Optional S3, Guided CloudFormation & IAM Policy / Region Details */}
+                {/* Guided Pre-Scan Check (doctor) */}
+                <div className="space-y-3">
+                  <p className="text-base font-semibold text-white">
+                    Check your AWS connection and permissions
+                  </p>
+                  <p className="text-sm sm:text-[15px] text-slate-300 leading-relaxed">
+                    Check your AWS connection and permissions before scanning. This does not modify
+                    your AWS resources.
+                  </p>
+                  <CommandBlock
+                    label={`Pre-scan check (${activeOS.label})`}
+                    command={doctorCommand}
+                    copyKey="doctor-cmd"
+                    copiedKey={copiedKey}
+                    onCopy={handleCopy}
+                    copyAriaLabel="Doctor permission check command"
+                  />
+                  <p className="text-sm text-slate-300 leading-relaxed">
+                    Using a named profile? Append{" "}
+                    <code className="text-slate-100">--profile your-profile</code> (and sign in
+                    first with{" "}
+                    <code className="text-slate-100">aws sso login --profile your-profile</code> if
+                    using AWS SSO). If <code className="text-slate-100">doctor</code> reports
+                    missing permissions, stop and ask your AWS administrator to grant the required
+                    read-only access before scanning.
+                  </p>
+                </div>
+
+                {/* Two Compact Inline Technical Disclosures */}
                 <div className="border-y border-slate-800/80">
-                  <div ref={cfnGuideRef}>
-                    <InlineDisclosure
-                      title="Guided CloudFormation setup (customer-owned read-only role)"
-                      subtitle="Step-by-step stack deployment, TrustedPrincipalArn for IAM vs. SSO users, and CLI usage"
-                      isOpen={Boolean(openPanels["cfn-guide"])}
-                      onToggle={() => togglePanel("cfn-guide")}
-                    >
-                      <p>
-                        AWS Clarity never deploys resources into your AWS account automatically.
-                        Follow these steps in your own commercial AWS account (
-                        <code className="text-slate-100">arn:aws:...</code>) to deploy the
-                        customer-owned read-only role:
-                      </p>
-                      <ol className="list-decimal pl-5 space-y-2 text-slate-300">
-                        <li>
-                          <strong className="text-slate-100">Download the template:</strong> Save{" "}
-                          <a
-                            href="https://github.com/DavidDanso/aws-clarity/blob/main/infra/aws-clarity-readonly-role.yaml"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-teal-300 hover:text-teal-200 underline underline-offset-2"
-                          >
-                            infra/aws-clarity-readonly-role.yaml
-                          </a>{" "}
-                          to your computer.
-                        </li>
-                        <li>
-                          <strong className="text-slate-100">Open AWS CloudFormation:</strong> In
-                          the AWS Console for your target account, go to{" "}
-                          <strong className="text-slate-100">
-                            CloudFormation → Create stack → With new resources (standard)
-                          </strong>
-                          .
-                        </li>
-                        <li>
-                          <strong className="text-slate-100">Upload the template file:</strong>{" "}
-                          Choose <strong className="text-slate-100">Upload a template file</strong>{" "}
-                          and select <code className="text-slate-100">aws-clarity-readonly-role.yaml</code>.
-                        </li>
-                        <li>
-                          <strong className="text-slate-100">Enter a role name:</strong> Keep the
-                          default <code className="text-slate-100">AWSClarityLocalReadOnlyRole</code>{" "}
-                          (or enter your own) and keep{" "}
-                          <code className="text-slate-100">IncludeS3Checks</code> set to{" "}
-                          <code className="text-slate-100">false</code> unless you plan to opt into
-                          S3 checks.
-                        </li>
-                        <li>
-                          <strong className="text-slate-100">
-                            Provide <code className="text-slate-100">TrustedPrincipalArn</code>:
-                          </strong>{" "}
-                          Enter your exact <strong className="text-slate-100">IAM user ARN</strong>{" "}
-                          (<code className="text-slate-100">arn:aws:iam::123456789012:user/...</code>)
-                          or <strong className="text-slate-100">IAM role ARN</strong> (
-                          <code className="text-slate-100">arn:aws:iam::123456789012:role/...</code>).
-                          <span className="block mt-1 text-slate-200">
-                            <strong>IAM Identity Center (SSO) / assumed-role users:</strong> The STS
-                            assumed-role ARN returned by{" "}
-                            <code className="text-slate-100">aws sts get-caller-identity</code> (for
-                            example,{" "}
-                            <code className="text-slate-100">
-                              arn:aws:sts::123456789012:assumed-role/.../session
-                            </code>
-                            ) is <strong>not</strong> itself the IAM principal ARN to paste into{" "}
-                            <code className="text-slate-100">TrustedPrincipalArn</code>. Do not
-                            manually rewrite the STS ARN — open{" "}
-                            <strong className="text-slate-100">IAM → Roles</strong> in that AWS
-                            account (or run{" "}
-                            <code className="text-slate-100">aws iam list-roles</code>) and copy the
-                            underlying IAM Role ARN directly from IAM.
-                          </span>
-                          <span className="block mt-1 text-amber-200">
-                            <strong>Account-root warning:</strong> An account-root ARN (
-                            <code className="text-slate-100">arn:aws:iam::123456789012:root</code>)
-                            delegates trust to the <strong>entire AWS account</strong> — not only
-                            the root user.
-                          </span>
-                        </li>
-                        <li>
-                          <strong className="text-slate-100">
-                            Review optional <code className="text-slate-100">ExternalId</code>:
-                          </strong>{" "}
-                          Leave blank unless your target role&apos;s trust policy requires{" "}
-                          <code className="text-slate-100">sts:ExternalId</code> (optional; not a
-                          password or secret).
-                        </li>
-                        <li>
-                          <strong className="text-slate-100">
-                            Review permissions and create stack:
-                          </strong>{" "}
-                          Confirm the stack grants only the {DEFAULT_ZERO_COST_IAM_ACTIONS.length}{" "}
-                          default read-only actions (or +
-                          {OPTIONAL_S3_IAM_ACTIONS.length} optional S3 metadata actions), acknowledge
-                          IAM resource creation, and create the stack.
-                        </li>
-                        <li>
-                          <strong className="text-slate-100">Copy the resulting IAM role ARN:</strong>{" "}
-                          When the stack reaches <code className="text-slate-100">CREATE_COMPLETE</code>
-                          , open the <strong className="text-slate-100">Outputs</strong> tab and copy{" "}
-                          <code className="text-slate-100">ReadOnlyRoleArn</code>.
-                        </li>
-                        <li>
-                          <strong className="text-slate-100">Use the role ARN with the CLI:</strong>{" "}
-                          For roles without an MFA trust requirement, run{" "}
-                          <code className="text-slate-100">
-                            {activePlatform.cliPrefix} scan --profile your-profile --role-arn &lt;ReadOnlyRoleArn&gt; --output aws-clarity-report.json
-                          </code>
-                          . If your role trust policy requires MFA, configure an AWS CLI
-                          shared-config role profile with{" "}
-                          <code className="text-slate-100">mfa_serial</code> in{" "}
-                          <code className="text-slate-100">~/.aws/config</code> and run{" "}
-                          <code className="text-slate-100">
-                            {activePlatform.cliPrefix} scan --profile &lt;mfa-role-profile&gt;
-                          </code>{" "}
-                          rather than combining MFA with{" "}
-                          <code className="text-slate-100">--role-arn</code>.
-                        </li>
-                      </ol>
-                    </InlineDisclosure>
-                  </div>
-
                   <InlineDisclosure
-                    title="Optional S3 checks (off by default)"
-                    subtitle="Expands scope to S3 bucket configuration; requires explicit consent and may incur S3 request fees"
-                    isOpen={Boolean(openPanels["s3-optional"])}
-                    onToggle={() => togglePanel("s3-optional")}
-                  >
-                    <p>
-                      S3 checks are <strong>optional and off by default</strong> (marked{" "}
-                      <code className="text-sky-300">SKIPPED_OPTIONAL</code>, never Healthy).
-                      Enabling them adds {OPTIONAL_S3_IAM_ACTIONS.length} bucket-metadata actions
-                      for public policies, ACLs, Block Public Access, and encryption —{" "}
-                      <code className="text-slate-100">s3:ListBucket</code> and{" "}
-                      <code className="text-slate-100">s3:GetObject</code> are never called.
-                    </p>
-                    <p>
-                      Outside your AWS account&apos;s 12-month S3 Free Tier, AWS bills S3 LIST
-                      ($0.005/1,000) and GET ($0.0004/1,000) requests. The CLI prompts for explicit
-                      consent whenever <code className="text-sky-300">--include-s3-checks</code> is
-                      passed (or pass{" "}
-                      <code className="text-slate-100">--confirm-s3-request-costs</code> in
-                      non-interactive scripts).
-                    </p>
-                    <label className="inline-flex items-start gap-2.5 pt-1 cursor-pointer text-slate-100 select-none">
-                      <input
-                        id="include-s3-checkbox"
-                        type="checkbox"
-                        checked={includeS3}
-                        onChange={(e) => setIncludeS3(e.target.checked)}
-                        className="mt-1 rounded border-slate-700 bg-slate-950 text-teal-500 focus:ring-teal-500 cursor-pointer shrink-0"
-                      />
-                      <span>
-                        Include <code className="text-sky-300">--include-s3-checks</code> in the
-                        Step 2 commands above
-                      </span>
-                    </label>
-                  </InlineDisclosure>
-
-                  <InlineDisclosure
-                    title="Role trust policy, ExternalId & MFA role profiles"
-                    subtitle="TrustedPrincipalArn account-root delegation warning, ExternalId guidance, and MFA-protected AWS CLI profiles"
-                    isOpen={Boolean(openPanels["role-trust-mfa"])}
-                    onToggle={() => togglePanel("role-trust-mfa")}
-                  >
-                    <div className="space-y-3">
-                      <div className="rounded-xl bg-amber-950/30 border border-amber-400/50 p-3.5 space-y-1.5">
-                        <p className="font-semibold text-amber-200">
-                          TrustedPrincipalArn: prefer an exact IAM role or IAM user ARN
-                        </p>
-                        <p className="text-slate-200">
-                          When deploying{" "}
-                          <code className="text-slate-100">infra/aws-clarity-readonly-role.yaml</code>
-                          , enter an exact IAM role ARN (for example,{" "}
-                          <code className="text-slate-100">
-                            arn:aws:iam::123456789012:role/YourSSOPermissionSetRole
-                          </code>
-                          ) or exact IAM user ARN. Account-root ARNs (
-                          <code className="text-slate-100">arn:aws:iam::123456789012:root</code>)
-                          remain supported for backward compatibility, but in AWS IAM an
-                          account-root ARN <strong>delegates trust to the entire AWS account</strong>{" "}
-                          — not only the root user — allowing any IAM principal in that account with{" "}
-                          <code className="text-slate-100">sts:AssumeRole</code> permission to
-                          assume the role. AWS IAM allows root delegation by design.
-                        </p>
-                      </div>
-
-                      <div className="space-y-1">
-                        <p className="font-semibold text-white">
-                          ExternalId is optional (not a password or secret)
-                        </p>
-                        <p>
-                          AWS defines <code className="text-slate-100">sts:ExternalId</code> as a
-                          confused-deputy mitigation mechanism for cross-account third-party
-                          delegation where a shared principal assumes roles across multiple
-                          accounts. Because AWS Clarity runs locally on your workstation rather than
-                          from a shared central AWS account,{" "}
-                          <code className="text-slate-100">ExternalId</code> is{" "}
-                          <strong>optional</strong> in the CloudFormation template and generally
-                          unnecessary for same-account assumption with an exact trusted principal.
-                          If your target role&apos;s trust policy requires{" "}
-                          <code className="text-slate-100">sts:ExternalId</code>, pass{" "}
-                          <code className="text-slate-100">--external-id</code> explicitly — the
-                          local CLI never silently substitutes a shared default.
-                        </p>
-                      </div>
-
-                      <div className="space-y-1.5">
-                        <p className="font-semibold text-white">
-                          Assuming customer roles with or without MFA
-                        </p>
-                        <p>
-                          Customer MFA is not required unless configured in your own role&apos;s
-                          trust policy:
-                        </p>
-                        <ul className="list-disc pl-5 space-y-1 text-slate-300">
-                          <li>
-                            <strong className="text-slate-100">
-                              Role without an MFA trust requirement (custom role-assumption flow):
-                            </strong>{" "}
-                            use your normal AWS profile with{" "}
-                            <code className="text-slate-100">--role-arn</code> (the CLI{" "}
-                            <code className="text-slate-100">--external-id</code> option applies
-                            only when used with{" "}
-                            <code className="text-slate-100">--role-arn</code> and is required only
-                            if enforced by the target role&apos;s trust policy).
-                          </li>
-                          <li>
-                            <strong className="text-slate-100">
-                              Role requiring MFA (
-                              <code className="text-slate-100">aws:MultiFactorAuthPresent</code> —
-                              shared-config MFA profile):
-                            </strong>{" "}
-                            configure an AWS CLI shared-config role profile in{" "}
-                            <code className="text-slate-100">~/.aws/config</code> with{" "}
-                            <code className="text-slate-100">source_profile</code>,{" "}
-                            <code className="text-slate-100">role_arn</code>,{" "}
-                            <code className="text-slate-100">mfa_serial</code>,{" "}
-                            <code className="text-slate-100">duration_seconds</code>, and optional{" "}
-                            <code className="text-slate-100">
-                              external_id = your-customer-specific-external-id
-                            </code>{" "}
-                            (include <code className="text-slate-100">external_id</code> in{" "}
-                            <code className="text-slate-100">~/.aws/config</code> when the target
-                            role&apos;s trust policy requires{" "}
-                            <code className="text-slate-100">sts:ExternalId</code> alongside MFA; it
-                            is optional and not a password or secret), then run{" "}
-                            <code className="text-slate-100">
-                              aws-clarity scan --profile &lt;mfa-role-profile&gt;
-                            </code>
-                            . Do <strong>not</strong> combine this profile with{" "}
-                            <code className="text-slate-100">--role-arn</code> (which would initiate
-                            a second role assumption) or pass CLI{" "}
-                            <code className="text-slate-100">--external-id</code> without{" "}
-                            <code className="text-slate-100">--role-arn</code>. MFA code prompts are
-                            handled by the AWS SDK using masked input.
-                          </li>
-                        </ul>
-                      </div>
-                    </div>
-                  </InlineDisclosure>
-
-                  <InlineDisclosure
-                    title="Inspect IAM policy JSON, regions & non-interactive flags"
-                    subtitle="View exact 28/34 read-only IAM actions, --regions scoping, and what is never collected"
+                    title="What exactly can AWS Clarity access?"
+                    subtitle="Inspect the exact 28 default read-only IAM actions, S3 exclusion, and security boundaries"
                     isOpen={Boolean(openPanels["iam-details"])}
                     onToggle={() => togglePanel("iam-details")}
                   >
                     <p>
-                      By default, the CLI discovers all enabled AWS regions with a 90-second
-                      collection budget. Scope specific regions with{" "}
-                      <code className="text-slate-100">--regions us-east-1,eu-west-1</code>, and
-                      use <code className="text-slate-100">--yes</code> only in non-interactive
-                      shells after reviewing scope.
-                    </p>
-                    <p>
-                      <strong className="text-white">Commercial AWS partition only:</strong> AWS
-                      Clarity v1 supports the standard commercial AWS partition (
-                      <code className="text-slate-100">arn:aws:...</code>) across commercial AWS
-                      regions. AWS GovCloud (<code className="text-slate-100">aws-us-gov</code>),
-                      AWS China (<code className="text-slate-100">aws-cn</code>), and isolated
-                      partitions are not supported in this release.
-                    </p>
-                    <p>
+                      The default assessment requests{" "}
                       <strong className="text-white">
-                        Collected vs. deliberately never collected:
+                        {DEFAULT_ZERO_COST_IAM_ACTIONS.length} read-only IAM actions
                       </strong>{" "}
-                      The scanner retains allowlisted configuration metadata, sanitized resource{" "}
-                      <code className="text-slate-100">Name</code> tags for display (avoid placing
-                      sensitive information in <code className="text-slate-100">Name</code> tags),
-                      and masked IAM Access Key IDs (read via{" "}
-                      <code className="text-slate-100">iam:ListAccessKeys</code> solely to evaluate
-                      active key age for <code className="text-slate-100">IAM-010</code>; never
-                      stored in full). It deliberately never collects S3 object lists or contents,
+                      across {DEFAULT_SERVICES.length} default service groups (plus{" "}
+                      <code className="text-slate-100">sts:GetCallerIdentity</code> and{" "}
+                      <code className="text-slate-100">ec2:DescribeRegions</code>). It requests zero
+                      write, delete, stop, or modify actions.{" "}
+                      <strong className="text-white">S3</strong> is the optional tenth supported
+                      service—disabled by default (<code className="text-sky-300">SKIPPED_OPTIONAL</code>)
+                      because AWS bills S3 LIST/GET metadata requests outside the 12-month Free
+                      Tier ({OPTIONAL_S3_IAM_ACTIONS.length} optional metadata actions;{" "}
+                      {DEFAULT_ZERO_COST_IAM_ACTIONS.length + OPTIONAL_S3_IAM_ACTIONS.length} total
+                      when explicitly enabled). S3 object contents (
+                      <code className="text-slate-100">s3:ListBucket</code>,{" "}
+                      <code className="text-slate-100">s3:GetObject</code>) are never requested.
+                    </p>
+                    <p>
+                      <strong className="text-white">Honest operational boundaries:</strong>{" "}
+                      Read-only access does not mean zero operational risk—real AWS API calls can
+                      encounter throttling or service-side limits, coverage depends on granted
+                      permissions, supported services, and selected regions, and AWS Clarity does
+                      not guarantee detection of every security issue. Root credentials are refused
+                      by default, a <code className="text-slate-100">ReadOnly</code> role name does
+                      not prove your identity&apos;s complete effective IAM permissions, and only
+                      the <strong className="text-white">Commercial AWS partition only</strong> (
+                      <code className="text-slate-100">arn:aws:...</code>) is supported.
+                    </p>
+                    <p>
+                      <strong className="text-white">Collected vs. never collected:</strong> Retains
+                      allowlisted configuration metadata, sanitized resource{" "}
+                      <code className="text-slate-100">Name</code> tags for display, and masked IAM
+                      Access Key IDs (solely for key-age checks). Never collects S3 objects,
                       RDS/DynamoDB rows, Lambda source code or environment variable values,
-                      non-<code className="text-slate-100">Name</code> resource tags, free-text
-                      descriptions, CloudWatch log events, AWS secret access keys, session tokens,
-                      or IAM passwords.
+                      non-<code className="text-slate-100">Name</code> tags, CloudWatch log events,
+                      AWS secret access keys, session tokens, or IAM passwords.
                     </p>
                     <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                       <div className="flex items-center gap-2">
@@ -1602,6 +1253,112 @@ export default function SetupScreen({
                         {activePolicyJson}
                       </pre>
                     )}
+                    <p className="text-xs text-slate-400">
+                      Full action-by-action breakdown:{" "}
+                      <a
+                        href="https://github.com/DavidDanso/aws-clarity/blob/main/docs/IAM_PERMISSIONS.md"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-teal-300 hover:text-teal-200 underline underline-offset-2"
+                      >
+                        docs/IAM_PERMISSIONS.md
+                      </a>
+                    </p>
+                  </InlineDisclosure>
+
+                  <InlineDisclosure
+                    title="Need to configure read-only AWS access?"
+                    subtitle="Optional CloudFormation role template, ExternalId guidance, and MFA profiles"
+                    isOpen={Boolean(openPanels["role-setup"])}
+                    onToggle={() => togglePanel("role-setup")}
+                  >
+                    <p>
+                      <strong className="text-amber-200">
+                        Recommended: use a dedicated read-only role first
+                      </strong>{" "}
+                      when assessing shared or production accounts. An authorized AWS administrator
+                      must review and approve any IAM change—AWS Clarity never deploys IAM roles or
+                      modifies your AWS account automatically.
+                    </p>
+                    <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
+                      <a
+                        href="https://github.com/DavidDanso/aws-clarity/blob/main/infra/aws-clarity-readonly-role.yaml"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-teal-300 hover:text-teal-200 font-medium underline underline-offset-4"
+                      >
+                        CloudFormation role template (YAML)
+                      </a>
+                      <a
+                        href="https://github.com/DavidDanso/aws-clarity/blob/main/docs/IAM_PERMISSIONS.md"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-slate-200 hover:text-white font-medium underline underline-offset-4"
+                      >
+                        IAM permissions reference
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          downloadLocalFile(
+                            "aws-clarity-readonly-policy-default.json",
+                            `${IAM_POLICY_DEFAULT_JSON}\n`,
+                            "application/json;charset=utf-8;"
+                          )
+                        }
+                        className="text-slate-200 hover:text-white font-medium underline underline-offset-4 bg-transparent border-0 p-0 cursor-pointer"
+                      >
+                        Download default policy JSON
+                      </button>
+                    </div>
+                    <ol className="list-decimal pl-5 space-y-1.5 text-slate-300 pt-1">
+                      <li>
+                        <strong className="text-slate-100">Guided CloudFormation setup:</strong> In
+                        your target commercial AWS account, open{" "}
+                        <strong className="text-slate-100">CloudFormation → Create stack</strong>,
+                        choose <strong className="text-slate-100">Upload a template file</strong>,
+                        and upload{" "}
+                        <code className="text-slate-100">aws-clarity-readonly-role.yaml</code> (keep{" "}
+                        <code className="text-slate-100">IncludeS3Checks=false</code> by default).
+                      </li>
+                      <li>
+                        <strong className="text-slate-100">
+                          Set <code className="text-slate-100">TrustedPrincipalArn</code>:
+                        </strong>{" "}
+                        Use an exact IAM user or IAM role ARN. For AWS SSO / assumed-role sessions,
+                        do not paste the STS <code className="text-slate-100">assumed-role</code>{" "}
+                        ARN from <code className="text-slate-100">aws sts get-caller-identity</code>{" "}
+                        — copy the underlying IAM Role ARN from{" "}
+                        <strong className="text-slate-100">IAM → Roles</strong> (or{" "}
+                        <code className="text-slate-100">aws iam list-roles</code>). Avoid
+                        account-root (<code className="text-slate-100">:root</code>) ARNs: an
+                        account-root ARN delegates trust to the entire AWS account (not only the
+                        root user).
+                      </li>
+                      <li>
+                        <strong className="text-slate-100">Copy <code className="text-slate-100">ReadOnlyRoleArn</code>:</strong>{" "}
+                        From the stack Outputs tab, pass it locally via{" "}
+                        <code className="text-slate-100">--role-arn &lt;ReadOnlyRoleArn&gt;</code>.
+                      </li>
+                    </ol>
+                    <p className="text-xs text-slate-300 leading-relaxed pt-1">
+                      <strong className="text-slate-100">ExternalId &amp; MFA:</strong>{" "}
+                      <code className="text-slate-100">sts:ExternalId</code> is an optional
+                      confused-deputy control (not a password or secret)—pass{" "}
+                      <code className="text-slate-100">--external-id</code> only when required by
+                      your role&apos;s trust policy. If your role requires MFA, configure a
+                      shared-config profile in <code className="text-slate-100">~/.aws/config</code>{" "}
+                      with <code className="text-slate-100">source_profile</code>,{" "}
+                      <code className="text-slate-100">role_arn</code>,{" "}
+                      <code className="text-slate-100">mfa_serial</code>,{" "}
+                      <code className="text-slate-100">duration_seconds</code>, and optional{" "}
+                      <code className="text-slate-100">
+                        external_id = your-customer-specific-external-id
+                      </code>
+                      , then run with <code className="text-slate-100">--profile</code> (without{" "}
+                      <code className="text-slate-100">--role-arn</code>); AWS SDK handles the MFA
+                      prompt with masked input.
+                    </p>
                   </InlineDisclosure>
                 </div>
 
@@ -1616,119 +1373,247 @@ export default function SetupScreen({
                   </button>
                   <button
                     type="button"
-                    onClick={() => selectStep(3, { focusImport: true })}
+                    onClick={() => selectStep(3, { scroll: true })}
                     className="w-full sm:w-auto min-h-[44px] px-5 py-2.5 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 text-sm sm:text-base font-bold transition-colors cursor-pointer shrink-0"
                   >
-                    Continue to Review →
+                    Continue to Run &amp; Review →
                   </button>
                 </div>
               </div>
 
-              {/* ==================== STEP 3: REVIEW ==================== */}
+              {/* ==================== STEP 3: ASSESS & REVIEW ==================== */}
               <div
                 id="step-3-panel"
                 hidden={activeStep !== 3}
-                className="space-y-7 max-w-[74ch]"
+                className="space-y-7 max-w-[70ch]"
               >
                 <div className="space-y-2">
                   <p className="text-xs font-mono font-semibold uppercase tracking-wider text-teal-300">
-                    Step 03 — Local Browser Review
+                    Step 03 of 03
                   </p>
                   <h3 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
-                    Review your assessment
+                    Run your assessment and view your results
                   </h3>
                   <p className="text-base text-slate-300 leading-relaxed">
-                    Import the JSON report generated by your scanner to explore your results.
+                    Run one scan command on your computer, then open the saved report file right
+                    here in your browser.
                   </p>
                 </div>
 
-                {/* Primary Dropzone */}
-                <div
-                  id="import-report"
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    setIsDragging(true);
-                  }}
-                  onDragLeave={() => setIsDragging(false)}
-                  onDrop={handleDrop}
-                  className={`rounded-2xl border-2 border-dashed p-7 sm:p-10 text-center transition-colors ${
-                    isDragging
-                      ? "border-teal-400 bg-teal-950/30"
-                      : "border-slate-700 bg-slate-950/80 hover:border-teal-500/50"
-                  }`}
-                >
-                  <div className="space-y-4 max-w-md mx-auto">
-                    <div className="space-y-1.5">
-                      <p className="text-base sm:text-lg font-semibold text-white">
-                        {isParsingFile
-                          ? "Validating report locally…"
-                          : "Drop aws-clarity-report.json here"}
-                      </p>
-                      <p className="text-sm text-slate-300 leading-relaxed">
-                        After this page loads, report import works completely offline. You can turn
-                        off your Wi-Fi before dropping your report file. It works the same.
-                      </p>
-                    </div>
+                {/* 1. Run One Clear Scan Command */}
+                <div className="space-y-3">
+                  <p className="text-base font-semibold text-white">
+                    1. Run the local read-only scan
+                  </p>
+                  <p className="text-sm sm:text-[15px] text-slate-300 leading-relaxed">
+                    By default, the scanner checks all enabled commercial AWS regions across the{" "}
+                    {DEFAULT_SERVICES.length} default service groups (S3 stays off). Before
+                    collecting anything, the CLI displays a{" "}
+                    <strong className="text-white">pre-scan confirmation</strong> showing your
+                    account, identity, target regions, services, what is collected, and any AWS fee
+                    details so you can type <code className="text-slate-100">y</code> to proceed or{" "}
+                    <code className="text-slate-100">n</code> to cancel.
+                  </p>
 
-                    <button
-                      ref={chooseFileBtnRef}
-                      id="choose-report-btn"
-                      type="button"
-                      disabled={isParsingFile}
-                      onClick={() => fileInputRef.current?.click()}
-                      className="min-h-[48px] px-6 py-3 rounded-xl bg-teal-500 hover:bg-teal-400 active:bg-teal-300 disabled:opacity-60 text-slate-950 text-base font-bold cursor-pointer transition-colors"
-                    >
-                      {isParsingFile ? "Reading File…" : "Choose Local Report File"}
-                    </button>
-
-                    <p className="text-sm text-slate-400">
-                      Accepts <code className="text-slate-200">.json</code> · Max 25 MB · Processed
-                      in browser memory · Rejects AWS credential files
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                      Scan command ({activeOS.label})
                     </p>
+                    <div className="relative rounded-xl bg-slate-950 border border-slate-800 px-4 py-3.5 pr-28">
+                      <pre
+                        tabIndex={0}
+                        className="text-sm text-slate-100 font-mono overflow-x-auto leading-relaxed"
+                      >
+                        <span>{activeOS.cliPrefix} scan</span>
+                        {includeS3 && (
+                          <span className="mx-1 px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/40 text-sky-200 font-semibold">
+                            --include-s3-checks
+                          </span>
+                        )}
+                        <span> --output aws-clarity-report.json</span>
+                      </pre>
+                      <button
+                        type="button"
+                        onClick={() => handleCopy("scan-cmd", scanCommand, "Scan command")}
+                        className="absolute top-2.5 right-2.5 min-h-[34px] text-xs font-medium px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 cursor-pointer transition-colors"
+                      >
+                        {copiedKey === "scan-cmd" ? "Copied ✓" : "Copy"}
+                      </button>
+                    </div>
                   </div>
 
-                  {importError && (
-                    <div
-                      role="alert"
-                      className="mt-5 flex items-start gap-2.5 border border-red-800/70 rounded-xl px-4 py-3 text-sm text-red-100 bg-red-950/50 text-left break-words leading-relaxed"
+                  <p className="text-sm text-slate-300 leading-relaxed">
+                    Your scan creates a JSON report (
+                    <code className="text-slate-100">aws-clarity-report.json</code>) on your
+                    computer. This file contains the assessment results that AWS Clarity will
+                    display—it is never uploaded to any server.
+                  </p>
+
+                  {/* Compact Optional S3 & Region Disclosure */}
+                  <div className="border-y border-slate-800/80">
+                    <InlineDisclosure
+                      title="Optional S3 checks & region options"
+                      subtitle="S3 is off by default ($0 AWS API fees); you do not need it for your first assessment"
+                      isOpen={Boolean(openPanels["s3-optional"])}
+                      onToggle={() => togglePanel("s3-optional")}
                     >
-                      <span aria-hidden="true" className="text-red-400 font-bold shrink-0">
-                        ⚠
-                      </span>
-                      <span className="min-w-0">{importError}</span>
-                    </div>
-                  )}
+                      <p>
+                        S3 bucket metadata checks are <strong>optional and off by default</strong>{" "}
+                        (marked <code className="text-sky-300">SKIPPED_OPTIONAL</code>, never
+                        Healthy). Enabling them adds {OPTIONAL_S3_IAM_ACTIONS.length} metadata
+                        actions (never <code className="text-slate-100">s3:ListBucket</code> or{" "}
+                        <code className="text-slate-100">s3:GetObject</code>) and may incur small
+                        AWS S3 LIST ($0.005/1,000) and GET ($0.0004/1,000) charges outside your
+                        12-month S3 Free Tier. The CLI always prompts for explicit confirmation
+                        first (or pass{" "}
+                        <code className="text-slate-100">--confirm-s3-request-costs</code> in
+                        scripts).
+                      </p>
+                      <label className="inline-flex items-start gap-2.5 pt-1 cursor-pointer text-slate-100 select-none">
+                        <input
+                          id="include-s3-checkbox"
+                          type="checkbox"
+                          checked={includeS3}
+                          onChange={(e) => setIncludeS3(e.target.checked)}
+                          className="mt-1 rounded border-slate-700 bg-slate-950 text-teal-500 focus:ring-teal-500 cursor-pointer shrink-0"
+                        />
+                        <span>
+                          Include <code className="text-sky-300">--include-s3-checks</code> in the
+                          scan command above
+                        </span>
+                      </label>
+                      <p className="text-xs text-slate-400 pt-1">
+                        Large account or want a quick test? Scope specific regions with{" "}
+                        <code className="text-slate-200">--regions us-east-1,eu-west-1</code> (the
+                        default scan checks all enabled regions within a 90-second budget). Append{" "}
+                        <code className="text-slate-200">--profile your-profile</code> if using a
+                        named profile.
+                      </p>
+                    </InlineDisclosure>
+                  </div>
                 </div>
 
-                {/* Compact Borderless 2-Column Overview of Dashboard Capabilities */}
+                {/* 2. Open Local Report Dropzone */}
+                <div className="space-y-3">
+                  <p className="text-base font-semibold text-white">
+                    2. Open your report in the dashboard
+                  </p>
+                  <div
+                    ref={importDropzoneRef}
+                    id="import-report"
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setIsDragging(true);
+                    }}
+                    onDragLeave={() => setIsDragging(false)}
+                    onDrop={handleDrop}
+                    className={`rounded-2xl border-2 border-dashed p-7 sm:p-9 text-center transition-colors ${
+                      isDragging
+                        ? "border-teal-400 bg-teal-950/30"
+                        : "border-slate-700 bg-slate-950/80 hover:border-teal-500/50"
+                    }`}
+                  >
+                    <div className="space-y-4 max-w-md mx-auto">
+                      <div className="space-y-1.5">
+                        <p className="text-base sm:text-lg font-semibold text-white">
+                          {isParsingFile
+                            ? "Validating report locally…"
+                            : "Drop aws-clarity-report.json here"}
+                        </p>
+                        <p className="text-sm text-slate-300 leading-relaxed">
+                          After this page loads, report import works completely offline. You can
+                          turn off your Wi-Fi before dropping your report file. It works the same.
+                        </p>
+                      </div>
+
+                      <button
+                        ref={chooseFileBtnRef}
+                        id="choose-report-btn"
+                        type="button"
+                        disabled={isParsingFile}
+                        onClick={() => fileInputRef.current?.click()}
+                        className="min-h-[48px] px-6 py-3 rounded-xl bg-teal-500 hover:bg-teal-400 active:bg-teal-300 disabled:opacity-60 text-slate-950 text-base font-bold cursor-pointer transition-colors"
+                      >
+                        {isParsingFile ? "Reading File…" : "Choose Local Report File"}
+                      </button>
+
+                      <p className="text-sm text-slate-400">
+                        Accepts <code className="text-slate-200">.json</code> · Max 25 MB ·
+                        Processed in browser memory · Rejects AWS credential files
+                      </p>
+                    </div>
+
+                    {importError && (
+                      <div
+                        role="alert"
+                        className="mt-5 flex items-start gap-2.5 border border-red-800/70 rounded-xl px-4 py-3 text-sm text-red-100 bg-red-950/50 text-left break-words leading-relaxed"
+                      >
+                        <span aria-hidden="true" className="text-red-400 font-bold shrink-0">
+                          ⚠
+                        </span>
+                        <span className="min-w-0">{importError}</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* 3. What You Will See & Subtle Beta Feedback Link */}
                 <div className="space-y-3 pt-1">
                   <p className="text-sm font-semibold text-white">
-                    What is available once your report opens
+                    What you will see once your report opens
                   </p>
-                  <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-4 text-sm text-slate-300 leading-relaxed">
+                  <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-3.5 text-sm text-slate-300 leading-relaxed">
                     <li>
                       <strong className="text-slate-100 block">
-                        Findings &amp; supporting evidence
+                        Resources &amp; prioritized findings
                       </strong>
-                      Prioritized observations with AWS configuration evidence. Validate findings in
-                      your account&apos;s context.
+                      Inspected resources, severity levels, and supporting AWS configuration
+                      evidence.
                     </li>
                     <li>
-                      <strong className="text-slate-100 block">Coverage &amp; limitations</strong>
-                      See succeeded, failed, and skipped checks. Health scores are withheld if
-                      mandatory coverage is incomplete.
+                      <strong className="text-slate-100 block">
+                        Coverage &amp; incomplete checks
+                      </strong>
+                      Clear visibility into completed, failed, and skipped checks (score withheld if
+                      mandatory coverage is incomplete).
                     </li>
                     <li>
-                      <strong className="text-slate-100 block">Manual remediation guidance</strong>
-                      Impact notes and manual steps to investigate. AWS Clarity never changes AWS
-                      resources automatically.
+                      <strong className="text-slate-100 block">
+                        Manual fixes &amp; verification
+                      </strong>
+                      Step-by-step guidance to review and verify yourself. AWS Clarity never alters
+                      AWS resources.
                     </li>
                     <li>
-                      <strong className="text-slate-100 block">Comparison &amp; report exports</strong>
-                      Compare against a newer scan locally or export full and best-effort sanitized
-                      JSON or CSV files.
+                      <strong className="text-slate-100 block">
+                        Honest scope boundaries
+                      </strong>
+                      Evaluates supported configurations and available evidence—not an exhaustive
+                      security audit or certification.
                     </li>
                   </ul>
+                  <p className="text-sm text-slate-400 pt-2">
+                    Finished your review or hit friction along the way? Share voluntary, sanitized
+                    feedback via the{" "}
+                    <a
+                      href="https://github.com/DavidDanso/aws-clarity/blob/main/docs/BETA_FEEDBACK.md"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-teal-300 hover:text-teal-200 underline underline-offset-2"
+                    >
+                      Beta Feedback Guide
+                    </a>{" "}
+                    or{" "}
+                    <a
+                      href="https://github.com/DavidDanso/aws-clarity/issues/new?template=bug_report.md"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-slate-200 hover:text-white underline underline-offset-2"
+                    >
+                      report a bug on GitHub
+                    </a>{" "}
+                    (never share credentials or raw scan reports).
+                  </p>
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-800/80">
@@ -1737,7 +1622,7 @@ export default function SetupScreen({
                     onClick={() => selectStep(2)}
                     className="text-sm font-medium text-slate-300 hover:text-white bg-transparent border-0 p-0 cursor-pointer"
                   >
-                    ← Back to Scan
+                    ← Back to Connect
                   </button>
                   <p className="text-sm text-slate-400">
                     Closing or refreshing this tab clears the active report from browser memory.
