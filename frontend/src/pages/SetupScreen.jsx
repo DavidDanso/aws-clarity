@@ -194,13 +194,13 @@ const FAQ_ITEMS = [
   },
 ];
 
-function CopyButton({ isCopied, onClick, label = "Copy command" }) {
+function CopyButton({ isCopied, onClick, label = "command" }) {
   return (
     <button
       type="button"
       data-copied={isCopied ? "true" : "false"}
       onClick={onClick}
-      aria-label={isCopied ? `${label} copied` : label}
+      aria-label={isCopied ? `Copied ${label}` : `Copy ${label}`}
       className="ob-copy-btn"
     >
       <span aria-hidden="true" className="ob-copy-icon">

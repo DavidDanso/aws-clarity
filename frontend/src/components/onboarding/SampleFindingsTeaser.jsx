@@ -112,7 +112,7 @@ export default function SampleFindingsTeaser({ onExploreDemo = null }) {
                   {evidenceEntries.map(([key, val]) => (
                     <div key={key} className="min-w-0">
                       <dt className="ob-mono text-[var(--ob-ink-subtle)]">{key}</dt>
-                      <dd className="ob-mono font-medium text-[var(--ob-ink)] break-all">{val}</dd>
+                      <dd className="ob-mono font-medium text-[var(--ob-ink)] break-words">{val}</dd>
                     </div>
                   ))}
                 </dl>
