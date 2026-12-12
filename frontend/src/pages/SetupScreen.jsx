@@ -725,12 +725,11 @@ export default function SetupScreen({
               Understand your AWS environment. Find what needs attention.
             </h1>
 
-            <p className="text-base sm:text-[17px] text-[var(--ob-ink-muted)] leading-relaxed max-w-[56ch]">
-              Scan your AWS account from your own computer to spot security risks and unused
-              resources. Your report is{" "}
-              <mark className="ob-mark font-medium">never uploaded</mark>. The scanner uses{" "}
-              <mark className="ob-mark font-medium">read-only</mark> requests and talks only to
-              AWS.
+            <p className="text-base sm:text-[17px] text-[var(--ob-ink-muted)] leading-relaxed max-w-[58ch]">
+              <mark className="ob-mark font-medium">Your report stays on your computer.</mark> The
+              local scanner communicates directly with AWS using{" "}
+              <mark className="ob-mark font-medium">read-only requests</mark>. AWS Clarity&apos;s
+              website never receives your AWS credentials or assessment report.
             </p>
 
             {/* Primary CTA + Secondary CTA + Text Link */}
@@ -1514,7 +1513,7 @@ export default function SetupScreen({
 
                 <StepSummaryBand
                   whatYouDo="Run the scan command, approve the CLI summary, and drop the JSON file below."
-                  why="Generates a local report without sending data to AWS Clarity."
+                  why="Generates a local report; AWS Clarity's website and project servers never receive it."
                   whatYouSee="aws-clarity-report.json on disk, then your dashboard in this tab."
                 />
 

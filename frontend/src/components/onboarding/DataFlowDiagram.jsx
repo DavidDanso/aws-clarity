@@ -124,7 +124,7 @@ export default function DataFlowDiagram({ containerRef = null }) {
             Your computer · Trust boundary
           </span>
           <span className="ob-mono text-[11px] font-medium px-1.5 py-0.5 rounded-[2px] bg-[var(--ob-accent-soft)] text-[var(--ob-ink)]">
-            Never sent to AWS Clarity
+            Never sent to website
           </span>
         </div>
 
@@ -256,7 +256,8 @@ export default function DataFlowDiagram({ containerRef = null }) {
         className="pt-2 ob-rule-top text-xs text-[var(--ob-ink-muted)] leading-relaxed"
       >
         <strong className="text-[var(--ob-ink)]">
-          AWS Clarity never receives your report or credentials.
+          AWS Clarity&apos;s website and project servers never receive your report or AWS
+          credentials.
         </strong>{" "}
         Select any box above for technical notes.
       </figcaption>
