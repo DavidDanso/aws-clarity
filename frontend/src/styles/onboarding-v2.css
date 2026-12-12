@@ -1,0 +1,646 @@
+/* ==========================================================================
+   AWS Clarity — Stage 1 Onboarding Redesign ("Technical Field Manual")
+   Strictly scoped to [data-onboarding="v2"] and .ob-feedback-light so the
+   DashboardScreen and shared modals remain 100% unchanged.
+   ========================================================================== */
+
+/* ---------- Self-Hosted OFL Fonts (Latin Subset, <= 150 KB Total) ---------- */
+@font-face {
+  font-family: "Newsreader";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("../assets/fonts/newsreader-latin-500-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Newsreader";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("../assets/fonts/newsreader-latin-600-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Newsreader Fallback";
+  src: local("Georgia"), local("Times New Roman");
+  size-adjust: 95%;
+  ascent-override: 94%;
+  descent-override: 24%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "Instrument Sans";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("../assets/fonts/instrument-sans-latin-400-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Instrument Sans";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("../assets/fonts/instrument-sans-latin-500-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Instrument Sans";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("../assets/fonts/instrument-sans-latin-600-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Instrument Sans Fallback";
+  src: local("Helvetica Neue"), local("Arial");
+  size-adjust: 99%;
+  ascent-override: 96%;
+  descent-override: 24%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("../assets/fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("../assets/fonts/ibm-plex-mono-latin-500-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono Fallback";
+  src: local("Menlo"), local("Consolas"), local("Courier New");
+  size-adjust: 100%;
+  ascent-override: 98%;
+  descent-override: 26%;
+  line-gap-override: 0%;
+}
+
+/* ---------- Scoped Field-Manual Tokens ---------- */
+[data-onboarding="v2"],
+.ob-feedback-light {
+  --ob-paper: #f6f3ec;
+  --ob-paper-alt: #efeae0;
+  --ob-paper-raised: #faf8f3;
+  --ob-paper-hover: #eae3d6;
+
+  --ob-ink: #121c16;
+  --ob-ink-muted: #38463e;
+  --ob-ink-subtle: #4b5a52;
+
+  --ob-rule: #d4cdc0;
+  --ob-rule-ui: #6b766f;
+
+  /* Single saturated highlighter accent + one muted forest secondary */
+  --ob-accent: #f4c430;
+  --ob-accent-soft: #f9e69b;
+  --ob-secondary: #14532d;
+  --ob-secondary-hover: #0f3f22;
+  --ob-secondary-tint: #e8f1eb;
+  --ob-on-secondary: #faf8f3;
+
+  /* Terminal receipt surface */
+  --ob-term-bg: #161e19;
+  --ob-term-bar: #1f2923;
+  --ob-term-border: #2e3b33;
+  --ob-term-ink: #f3efe6;
+  --ob-term-muted: #b6c2ba;
+
+  /* Reserved strictly for finding severity and status */
+  --ob-sev-critical-ink: #991b1b;
+  --ob-sev-critical-bg: #fef2f2;
+  --ob-sev-critical-rule: #b91c1c;
+
+  --ob-sev-warning-ink: #854d0e;
+  --ob-sev-warning-bg: #fffbeb;
+  --ob-sev-warning-rule: #b45309;
+
+  --ob-sev-unused-ink: #1e3a5f;
+  --ob-sev-unused-bg: #eff6ff;
+  --ob-sev-unused-rule: #2563eb;
+
+  --ob-sev-ok-ink: #14532d;
+  --ob-sev-ok-bg: #ecfdf5;
+  --ob-sev-ok-rule: #15803d;
+
+  --ob-font-display: "Newsreader", "Newsreader Fallback", Georgia, serif;
+  --ob-font-sans: "Instrument Sans", "Instrument Sans Fallback", -apple-system, BlinkMacSystemFont, sans-serif;
+  --ob-font-mono: "IBM Plex Mono", "IBM Plex Mono Fallback", ui-monospace, SFMono-Regular, monospace;
+}
+
+/* ---------- Root & Typography Primitives ---------- */
+[data-onboarding="v2"] {
+  background-color: var(--ob-paper);
+  color: var(--ob-ink);
+  font-family: var(--ob-font-sans);
+  min-height: 100dvh;
+  -webkit-font-smoothing: antialiased;
+}
+
+[data-onboarding="v2"] .ob-display {
+  font-family: var(--ob-font-display);
+  font-optical-sizing: auto;
+  letter-spacing: -0.024em;
+  color: var(--ob-ink);
+}
+
+[data-onboarding="v2"] .ob-hero-h1 {
+  font-family: var(--ob-font-display);
+  font-weight: 600;
+  font-size: clamp(2rem, 1.38rem + 2.2vw, 3.25rem);
+  line-height: 1.07;
+  letter-spacing: -0.026em;
+  color: var(--ob-ink);
+}
+
+[data-onboarding="v2"] .ob-h2 {
+  font-family: var(--ob-font-display);
+  font-weight: 600;
+  font-size: clamp(1.5rem, 1.25rem + 0.9vw, 2.05rem);
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  color: var(--ob-ink);
+}
+
+[data-onboarding="v2"] .ob-h3 {
+  font-family: var(--ob-font-display);
+  font-weight: 600;
+  font-size: clamp(1.25rem, 1.12rem + 0.45vw, 1.55rem);
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+  color: var(--ob-ink);
+}
+
+[data-onboarding="v2"] .ob-mono {
+  font-family: var(--ob-font-mono);
+}
+
+[data-onboarding="v2"] .ob-kicker {
+  font-family: var(--ob-font-mono);
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ob-ink-subtle);
+}
+
+[data-onboarding="v2"] .ob-code-inline {
+  font-family: var(--ob-font-mono);
+  font-size: 0.875em;
+  padding: 0.08em 0.36em;
+  background-color: var(--ob-paper-alt);
+  border: 1px solid var(--ob-rule);
+  border-radius: 3px;
+  color: var(--ob-ink);
+}
+
+/* ---------- High-Contrast Scoped Focus & Skip Link ---------- */
+[data-onboarding="v2"] :where(a:any-link, button, input, select, textarea, summary, [tabindex]):focus-visible,
+.ob-feedback-light :where(a:any-link, button):focus-visible {
+  outline: 2px solid var(--ob-secondary);
+  outline-offset: 2px;
+}
+
+[data-onboarding="v2"] .ob-receipt :where(button, pre):focus-visible {
+  outline: 2px solid var(--ob-accent);
+  outline-offset: 2px;
+}
+
+[data-onboarding="v2"] .skip-link:focus-visible {
+  background: var(--ob-secondary);
+  color: var(--ob-on-secondary);
+  border: 2px solid var(--ob-accent);
+  border-radius: 4px;
+}
+
+/* ---------- Highlighter Mark & One-Shot Underline ---------- */
+[data-onboarding="v2"] .ob-mark {
+  background-color: var(--ob-accent-soft);
+  color: var(--ob-ink);
+  padding: 0.02em 0.24em;
+  border-radius: 2px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+[data-onboarding="v2"] .ob-hl-underline {
+  position: relative;
+  display: inline;
+  background-image: linear-gradient(transparent 66%, var(--ob-accent) 66%, var(--ob-accent) 94%, transparent 94%);
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+  background-position: 0 0;
+}
+
+/* ---------- Buttons & Tactile Controls ---------- */
+[data-onboarding="v2"] .ob-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 48px;
+  padding: 0.6875rem 1.375rem;
+  background-color: var(--ob-secondary);
+  color: var(--ob-on-secondary);
+  border: 1px solid var(--ob-secondary);
+  border-radius: 4px;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.25;
+  cursor: pointer;
+  text-decoration: none;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+[data-onboarding="v2"] .ob-btn-primary:hover {
+  background-color: var(--ob-secondary-hover);
+  border-color: var(--ob-secondary-hover);
+}
+
+[data-onboarding="v2"] .ob-btn-primary:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+[data-onboarding="v2"] .ob-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 48px;
+  padding: 0.6875rem 1.25rem;
+  background-color: var(--ob-paper-raised);
+  color: var(--ob-ink);
+  border: 1px solid var(--ob-rule-ui);
+  border-radius: 4px;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.25;
+  cursor: pointer;
+  text-decoration: none;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+[data-onboarding="v2"] .ob-btn-secondary:hover {
+  background-color: var(--ob-paper-alt);
+  border-color: var(--ob-ink);
+}
+
+[data-onboarding="v2"] .ob-link-action {
+  color: var(--ob-secondary);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 4px;
+  background: transparent;
+  border: 0;
+  padding: 0.25rem 0;
+  cursor: pointer;
+  transition: color 150ms ease;
+}
+
+[data-onboarding="v2"] .ob-link-action:hover {
+  color: var(--ob-ink);
+}
+
+/* ---------- Editorial Rules & Surfaces ---------- */
+[data-onboarding="v2"] .ob-rule-top {
+  border-top: 1px solid var(--ob-rule);
+}
+
+[data-onboarding="v2"] .ob-rule-bottom {
+  border-bottom: 1px solid var(--ob-rule);
+}
+
+[data-onboarding="v2"] .ob-rule-y {
+  border-top: 1px solid var(--ob-rule);
+  border-bottom: 1px solid var(--ob-rule);
+}
+
+[data-onboarding="v2"] .ob-sheet {
+  background-color: var(--ob-paper-raised);
+  border: 1px solid var(--ob-rule);
+  border-radius: 4px;
+}
+
+/* ---------- Sticky Step Rail & Non-Color Active Marker ---------- */
+[data-onboarding="v2"] .ob-step-rail-btn {
+  position: relative;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  color: var(--ob-ink-muted);
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+[data-onboarding="v2"] .ob-step-rail-btn:hover {
+  background-color: var(--ob-paper-hover);
+  color: var(--ob-ink);
+}
+
+[data-onboarding="v2"] .ob-step-rail-btn[aria-current="step"] {
+  background-color: var(--ob-paper-raised);
+  color: var(--ob-ink);
+}
+
+[data-onboarding="v2"] .ob-step-rail-btn[aria-current="step"]::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 0 0;
+  border-block-end: 3px solid var(--ob-secondary);
+}
+
+@media (min-width: 1024px) {
+  [data-onboarding="v2"] .ob-step-rail-btn[aria-current="step"]::before {
+    inset: 0 auto 0 0;
+    border-block-end: 0;
+    border-inline-start: 4px solid var(--ob-secondary);
+  }
+}
+
+/* ---------- Terminal Receipt Command Blocks ---------- */
+[data-onboarding="v2"] .ob-receipt {
+  background-color: var(--ob-term-bg);
+  border: 1px solid var(--ob-term-border);
+  border-radius: 4px;
+  color: var(--ob-term-ink);
+  overflow: hidden;
+}
+
+[data-onboarding="v2"] .ob-receipt-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.5rem 0.875rem;
+  background-color: var(--ob-term-bar);
+  border-bottom: 1px dashed var(--ob-term-border);
+}
+
+[data-onboarding="v2"] .ob-receipt-label {
+  font-family: var(--ob-font-mono);
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ob-term-muted);
+}
+
+[data-onboarding="v2"] .ob-receipt-pre {
+  font-family: var(--ob-font-mono);
+  font-size: 0.84375rem;
+  line-height: 1.65;
+  color: var(--ob-term-ink);
+  padding: 0.875rem 1rem;
+  margin: 0;
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+[data-onboarding="v2"] .ob-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: 32px;
+  padding: 0.25rem 0.625rem;
+  font-family: var(--ob-font-mono);
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--ob-term-ink);
+  background-color: #26332b;
+  border: 1px solid #45564c;
+  border-radius: 3px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+[data-onboarding="v2"] .ob-copy-btn:hover {
+  background-color: #324339;
+  border-color: #6b7d72;
+}
+
+[data-onboarding="v2"] .ob-copy-btn[data-copied="true"] {
+  background-color: var(--ob-accent);
+  border-color: var(--ob-accent);
+  color: var(--ob-ink);
+}
+
+[data-onboarding="v2"] .ob-copy-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+}
+
+/* ---------- Dropzone ---------- */
+[data-onboarding="v2"] .ob-dropzone {
+  background-color: var(--ob-paper-alt);
+  border: 2px dashed var(--ob-rule-ui);
+  border-radius: 4px;
+  transition: background-color 150ms ease, border-color 150ms ease, transform 150ms ease;
+}
+
+[data-onboarding="v2"] .ob-dropzone:hover {
+  border-color: var(--ob-secondary);
+}
+
+[data-onboarding="v2"] .ob-dropzone[data-dragging="true"] {
+  border-style: solid;
+  border-color: var(--ob-secondary);
+  background-color: var(--ob-accent-soft);
+}
+
+/* ---------- Two-Level "For Engineers" Badge ---------- */
+[data-onboarding="v2"] .ob-eng-tag {
+  display: inline-block;
+  font-family: var(--ob-font-mono);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  padding: 0.125rem 0.4375rem;
+  background-color: var(--ob-paper-alt);
+  border: 1px solid var(--ob-rule-ui);
+  border-radius: 2px;
+  color: var(--ob-ink);
+  vertical-align: middle;
+}
+
+/* ---------- Glossary Button & Inline Tip ---------- */
+[data-onboarding="v2"] .ob-glossary-trigger {
+  display: inline;
+  font: inherit;
+  font-weight: 600;
+  color: var(--ob-ink);
+  background: transparent;
+  border: 0;
+  border-bottom: 1.5px dotted var(--ob-secondary);
+  padding: 0;
+  min-block-size: auto;
+  cursor: pointer;
+}
+
+[data-onboarding="v2"] .ob-glossary-trigger:hover {
+  background-color: var(--ob-accent-soft);
+}
+
+[data-onboarding="v2"] .ob-glossary-note {
+  display: block;
+  margin-top: 0.5rem;
+  padding: 0.625rem 0.75rem;
+  background-color: var(--ob-paper-alt);
+  border-left: 3px solid var(--ob-secondary);
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--ob-ink);
+}
+
+/* ---------- Native <details> FAQ styling under onboarding ---------- */
+[data-onboarding="v2"] .clarity-disclosure > summary {
+  color: var(--ob-ink);
+}
+
+[data-onboarding="v2"] .clarity-disclosure > summary::before {
+  border-inline-end-color: var(--ob-secondary);
+  border-block-end-color: var(--ob-secondary);
+}
+
+/* ---------- Restrained Motion (Honors prefers-reduced-motion) ---------- */
+@keyframes ob-step-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes ob-hl-draw {
+  from {
+    background-size: 0% 100%;
+  }
+  to {
+    background-size: 100% 100%;
+  }
+}
+
+@keyframes ob-check-pop {
+  from {
+    transform: scale(0.75);
+    opacity: 0.5;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-onboarding="v2"] .ob-step-panel:not([hidden]) {
+    animation: ob-step-enter 200ms ease-out both;
+  }
+
+  [data-onboarding="v2"] .ob-copy-btn {
+    transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+  }
+
+  [data-onboarding="v2"] .ob-copy-btn[data-copied="true"] .ob-copy-icon {
+    animation: ob-check-pop 150ms ease-out both;
+  }
+
+  [data-onboarding="v2"] .ob-dropzone[data-dragging="true"] {
+    transform: translateY(-2px);
+  }
+
+  [data-onboarding="v2"] .ob-hl-underline[data-visible="true"] {
+    animation: ob-hl-draw 450ms ease-out 1 both;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-onboarding="v2"] .ob-step-panel,
+  [data-onboarding="v2"] .ob-copy-btn,
+  [data-onboarding="v2"] .ob-copy-icon,
+  [data-onboarding="v2"] .ob-dropzone,
+  [data-onboarding="v2"] .ob-hl-underline {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
+}
+
+/* ---------- Onboarding-Scoped Floating Feedback Chrome ---------- */
+.ob-feedback-light .ob-feedback-pill {
+  background-color: var(--ob-paper-raised);
+  border: 1px solid var(--ob-rule-ui);
+  color: var(--ob-ink);
+  font-family: var(--ob-font-sans);
+  box-shadow: 0 2px 8px rgba(18, 28, 22, 0.12);
+}
+
+.ob-feedback-light .ob-feedback-pill:hover,
+.ob-feedback-light .ob-feedback-pill[aria-expanded="true"] {
+  background-color: var(--ob-paper-alt);
+  border-color: var(--ob-ink);
+}
+
+.ob-feedback-light .ob-feedback-menu {
+  background-color: var(--ob-paper-raised);
+  border: 1px solid var(--ob-rule-ui);
+  color: var(--ob-ink);
+  font-family: var(--ob-font-sans);
+  box-shadow: 0 10px 28px rgba(18, 28, 22, 0.14);
+}
+
+.ob-feedback-light .ob-feedback-item:hover {
+  background-color: var(--ob-paper-alt);
+}
+
+/* ---------- Coarse Pointer Touch Targets (44px floor) ---------- */
+@media (pointer: coarse) {
+  [data-onboarding="v2"] .ob-copy-btn,
+  [data-onboarding="v2"] .ob-link-action,
+  [data-onboarding="v2"] .ob-glossary-trigger {
+    min-block-size: 44px;
+    display: inline-flex;
+    align-items: center;
+  }
+}
