@@ -14,7 +14,7 @@ function isPlainObject(value) {
 }
 
 const ENDPOINT_CONNECTIVITY_PATTERN =
-  /(endpoint connectivity could not be established|regional endpoint .* unreachable|connect timed out|probe timed out|dns resolution (failed|timed out)|https proxy .* unreachable|network is unreachable)/i;
+  /(endpoint connectivity could not be established|could not connect to the endpoint url|endpointconnectionerror|connecttimeouterror|readtimeouterror|regional endpoint .* unreachable|connect timed out|probe timed out|dns resolution (failed|timed out)|https proxy .* unreachable|connection refused|connection reset|network is unreachable|name or service not known|nodename nor servname)/i;
 const PERMISSION_DENIED_PATTERN =
   /(accessdenied|unauthorizedoperation|not authorized|explicit deny|authfailure)/i;
 const THROTTLING_PATTERN =
@@ -53,10 +53,13 @@ export function groupCoverageFailures(failures = []) {
     if (category === "ENDPOINT_UNREACHABLE" && typeof failure.region === "string" && failure.region.trim() && failure.region !== "global") {
       const region = failure.region.trim();
       if (!byRegion.has(region)) {
+        const initialReason =
+          failure.reason || `Region ${region}: endpoint connectivity could not be established.`;
         byRegion.set(region, {
           region,
           category,
-          reason: failure.reason || `Region ${region}: endpoint connectivity could not be established.`,
+          reason: initialReason,
+          reasons: [initialReason],
           services: [],
           labels: [],
           collectorCount: 0,
@@ -64,6 +67,9 @@ export function groupCoverageFailures(failures = []) {
       }
       const grp = byRegion.get(region);
       grp.collectorCount += 1;
+      if (typeof failure.reason === "string" && failure.reason.trim() && !grp.reasons.includes(failure.reason.trim())) {
+        grp.reasons.push(failure.reason.trim());
+      }
       if (typeof failure.service === "string" && failure.service.trim() && !grp.services.includes(failure.service.trim())) {
         grp.services.push(failure.service.trim());
       }

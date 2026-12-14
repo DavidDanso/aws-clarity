@@ -216,6 +216,17 @@ class TestMultiRegionFairProbingAndFailureClassification(unittest.TestCase):
 
         with ExitStack() as stack:
             stack.enter_context(patch("lambda_handler._probe_region_endpoint", side_effect=fake_probe))
+            stack.enter_context(
+                patch(
+                    "lambda_handler._probe_service_endpoint",
+                    side_effect=lambda prefix, reg, timeout=2.5: (
+                        False,
+                        f"AWS regional endpoint {prefix}.{reg}.amazonaws.com unreachable (connect timed out after {timeout:.1f}s across 2 attempts)",
+                    )
+                    if reg == "me-south-1"
+                    else (True, None),
+                )
+            )
             for mod_name, fn_name in regional_patches:
                 mod = getattr(lambda_handler, mod_name)
                 m = stack.enter_context(patch.object(mod, fn_name, return_value=[]))
@@ -294,6 +305,17 @@ class TestMultiRegionFairProbingAndFailureClassification(unittest.TestCase):
                     else (True, None),
                 )
             )
+            stack.enter_context(
+                patch(
+                    "lambda_handler._probe_service_endpoint",
+                    side_effect=lambda prefix, reg, timeout=2.5: (
+                        False,
+                        f"AWS regional endpoint {prefix}.{reg}.amazonaws.com unreachable (connect timed out after {timeout:.1f}s)",
+                    )
+                    if reg == "me-south-1"
+                    else (True, None),
+                )
+            )
             for mod_name, fn_name in regional_patches:
                 mod = getattr(lambda_handler, mod_name)
                 stack.enter_context(patch.object(mod, fn_name, return_value=[]))
@@ -312,6 +334,275 @@ class TestMultiRegionFairProbingAndFailureClassification(unittest.TestCase):
             all(f["required_permission"] is None for f in report["coverage"]["failures"]),
             "Regional connectivity failures must not claim missing IAM permissions",
         )
+
+
+class TestServiceAwareRegionalFallback(unittest.TestCase):
+    """Controlled tests proving service-aware regional fallback behavior."""
+
+    ALL_REGIONAL_PATCHES = [
+        ("ec2", "scan"),
+        ("elastic_ip", "scan"),
+        ("security_group", "scan"),
+        ("vpcs", "scan"),
+        ("internet_gateways", "scan"),
+        ("nat_gateways", "scan"),
+        ("lambda_functions", "scan"),
+        ("rds", "scan"),
+        ("dynamodb_tables", "scan"),
+        ("ebs", "scan"),
+        ("snapshots", "scan"),
+        ("cloudwatch", "scan_alarms"),
+        ("cloudwatch", "scan_log_groups"),
+        ("cloudtrail", "scan"),
+    ]
+
+    def test_ec2_unavailable_while_lambda_rds_and_dynamodb_are_reachable(self):
+        """EC2/VPC/EBS fail connectivity; reachable Lambda, RDS, and DynamoDB still run and report findings."""
+        fake_session = MagicMock(spec=local_engine.boto3.Session)
+        fake_session.client.return_value = MagicMock()
+        called_services = []
+        probed_fallback_prefixes = []
+
+        def fake_service_probe(prefix, region, timeout=2.5):
+            probed_fallback_prefixes.append((prefix, region))
+            if prefix in ("lambda", "rds", "dynamodb"):
+                return True, None
+            return False, f"AWS regional endpoint {prefix}.{region}.amazonaws.com unreachable (connect timed out)"
+
+        public_rds = [{
+            "id": "db-public-bahrain",
+            "name": "db-public-bahrain",
+            "type": "rds_instance",
+            "service": "RDS",
+            "region": "me-south-1",
+            "raw": {
+                "engine": "postgres",
+                "publicly_accessible": True,
+                "storage_encrypted": True,
+                "deletion_protection": True,
+                "backup_retention_period": 7,
+            },
+        }]
+        sample_lambda = [{
+            "id": "fn-bahrain",
+            "name": "fn-bahrain",
+            "type": "lambda_function",
+            "service": "Lambda",
+            "region": "me-south-1",
+            "raw": {"runtime": "python3.12", "last_modified": "2026-12-01T00:00:00.000+0000"},
+        }]
+        sample_ddb = [{
+            "id": "tbl-bahrain",
+            "name": "tbl-bahrain",
+            "type": "dynamodb_table",
+            "service": "DynamoDB",
+            "region": "me-south-1",
+            "raw": {"billing_mode": "PAY_PER_REQUEST", "item_count": 5, "sse_description": {"Status": "ENABLED"}},
+        }]
+
+        with ExitStack() as stack:
+            stack.enter_context(
+                patch(
+                    "local_engine.verify_identity",
+                    return_value={"account_id": "123456789012", "caller_arn": "arn:aws:iam::123456789012:user/tester"},
+                )
+            )
+            stack.enter_context(
+                patch(
+                    "local_engine.discover_enabled_regions",
+                    return_value=(["me-south-1"], {"mode": "auto_discovered", "status": "COMPLETE", "count": 1}),
+                )
+            )
+            stack.enter_context(
+                patch(
+                    "lambda_handler._probe_region_endpoint",
+                    return_value=(False, "AWS regional endpoint ec2.me-south-1.amazonaws.com unreachable (connect timed out)"),
+                )
+            )
+            stack.enter_context(patch("lambda_handler._probe_service_endpoint", side_effect=fake_service_probe))
+            for mod_name, fn_name in self.ALL_REGIONAL_PATCHES:
+                mod = getattr(lambda_handler, mod_name)
+                if mod_name == "rds":
+                    stack.enter_context(patch.object(mod, fn_name, side_effect=lambda _s, r: (called_services.append(("rds", r)) or public_rds)))
+                elif mod_name == "lambda_functions":
+                    stack.enter_context(patch.object(mod, fn_name, side_effect=lambda _s, r: (called_services.append(("lambda", r)) or sample_lambda)))
+                elif mod_name == "dynamodb_tables":
+                    stack.enter_context(patch.object(mod, fn_name, side_effect=lambda _s, r: (called_services.append(("dynamodb", r)) or sample_ddb)))
+                else:
+                    stack.enter_context(patch.object(mod, fn_name, side_effect=lambda _s, r, m=mod_name: (called_services.append((m, r)) or [])))
+            stack.enter_context(patch.object(local_engine.iam, "scan_roles", return_value=[]))
+            stack.enter_context(patch.object(local_engine.iam, "scan_users", return_value=[]))
+
+            report = local_engine.run_local_scan(fake_session, regions="all", include_s3_checks=False)
+
+        # Fallback probed all 6 distinct non-EC2 regional service endpoints (including monitoring & logs)
+        self.assertEqual(
+            {p for p, _ in probed_fallback_prefixes},
+            {"lambda", "rds", "dynamodb", "monitoring", "logs", "cloudtrail"},
+        )
+        # Only reachable non-EC2 collectors executed (never EC2/VPC/EBS/CloudWatch/CloudTrail)
+        self.assertEqual(set(called_services), {("rds", "me-south-1"), ("lambda", "me-south-1"), ("dynamodb", "me-south-1")})
+        # Real RDS-001 CRITICAL finding was discovered instead of silently skipped
+        rds_items = report["resources"]["rds_instances"]
+        self.assertEqual(len(rds_items), 1)
+        self.assertTrue(any(i["rule_id"] == "RDS-001" for i in rds_items[0]["issues"]))
+        # Service-level coverage accurately distinguishes COMPLETE vs INCOMPLETE
+        svc_status = {row["service"]: row["status"] for row in report["coverage"]["service_summary"]}
+        self.assertEqual(svc_status["RDS"], "COMPLETE")
+        self.assertEqual(svc_status["Lambda"], "COMPLETE")
+        self.assertEqual(svc_status["DynamoDB"], "COMPLETE")
+        self.assertEqual(svc_status["IAM"], "COMPLETE")
+        self.assertEqual(svc_status["EC2"], "INCOMPLETE")
+        self.assertEqual(svc_status["VPC"], "INCOMPLETE")
+        self.assertEqual(svc_status["EBS"], "INCOMPLETE")
+        self.assertEqual(svc_status["CloudWatch"], "INCOMPLETE")
+        self.assertEqual(svc_status["CloudTrail"], "INCOMPLETE")
+        self.assertEqual(svc_status["S3"], "SKIPPED_OPTIONAL")
+        # Overall assessment remains INCOMPLETE with health score withheld
+        self.assertEqual(report["status"], "INCOMPLETE")
+        self.assertFalse(report["summary"]["health_score_available"])
+        self.assertTrue(all(f["required_permission"] is None for f in report["coverage"]["failures"]))
+
+    def test_ec2_and_rds_unavailable_while_lambda_is_reachable(self):
+        """EC2 and RDS fail citing their own endpoints while Lambda still runs and completes."""
+        fake_session = MagicMock()
+        fake_session.client.return_value = MagicMock()
+        called = []
+
+        def fake_service_probe(prefix, region, timeout=2.5):
+            if prefix == "lambda":
+                return True, None
+            return False, f"AWS regional endpoint {prefix}.{region}.amazonaws.com unreachable (connect timed out)"
+
+        with ExitStack() as stack:
+            stack.enter_context(
+                patch(
+                    "lambda_handler._probe_region_endpoint",
+                    return_value=(False, "AWS regional endpoint ec2.me-south-1.amazonaws.com unreachable (connect timed out)"),
+                )
+            )
+            stack.enter_context(patch("lambda_handler._probe_service_endpoint", side_effect=fake_service_probe))
+            for mod_name, fn_name in self.ALL_REGIONAL_PATCHES:
+                mod = getattr(lambda_handler, mod_name)
+                stack.enter_context(
+                    patch.object(mod, fn_name, side_effect=lambda _s, r, m=mod_name: (called.append((m, r)) or []))
+                )
+            _res, statuses, failures = lambda_handler._scan_region_batch_local(
+                fake_session, ["me-south-1"], is_real_boto_session=True, deadline_s=10.0, probe_timeout_s=0.5, max_workers_cap=24
+            )
+
+        self.assertEqual(called, [("lambda_functions", "me-south-1")])
+        lambda_status = next(s for s in statuses if s["key"] == "lambda_functions")
+        self.assertEqual(lambda_status["status"], "COMPLETED")
+        rds_failure = next(f for f in failures if f["service"] == "RDS")
+        self.assertIn("rds.me-south-1.amazonaws.com", rds_failure["reason"])
+        self.assertIsNone(rds_failure["required_permission"])
+        ec2_failure = next(f for f in failures if f["service"] == "EC2")
+        self.assertIn("ec2.me-south-1.amazonaws.com", ec2_failure["reason"])
+        self.assertIsNone(ec2_failure["required_permission"])
+        self.assertFalse(any(f["service"] == "Lambda" for f in failures))
+
+    def test_ec2_available_while_one_non_ec2_service_endpoint_is_unavailable(self):
+        """Fast path runs with 0 fallback probes; a direct RDS endpoint error is classified as connectivity, not IAM."""
+        fake_session = MagicMock()
+        fake_session.client.return_value = MagicMock()
+        fallback_calls = []
+
+        def rds_network_fail(_session, _region):
+            raise lambda_handler.ScannerError(
+                "Could not connect to the endpoint URL: \"https://rds.me-south-1.amazonaws.com/\""
+            )
+
+        with ExitStack() as stack:
+            stack.enter_context(patch("lambda_handler._probe_region_endpoint", return_value=(True, None)))
+            stack.enter_context(
+                patch(
+                    "lambda_handler._probe_service_endpoint",
+                    side_effect=lambda *args, **kwargs: (fallback_calls.append(args) or (True, None)),
+                )
+            )
+            for mod_name, fn_name in self.ALL_REGIONAL_PATCHES:
+                mod = getattr(lambda_handler, mod_name)
+                if mod_name == "rds":
+                    stack.enter_context(patch.object(mod, fn_name, side_effect=rds_network_fail))
+                else:
+                    stack.enter_context(patch.object(mod, fn_name, return_value=[]))
+
+            _res, statuses, failures = lambda_handler._scan_region_batch_local(
+                fake_session, ["me-south-1"], is_real_boto_session=True, deadline_s=10.0, probe_timeout_s=0.5, max_workers_cap=24
+            )
+
+        # Zero unnecessary fallback probes on normal fast path
+        self.assertEqual(fallback_calls, [])
+        # 13 of 14 regional collectors succeeded; only RDS failed with connectivity classification (no IAM permission)
+        completed = [s for s in statuses if s["status"] == "COMPLETED"]
+        self.assertEqual(len(completed), 13)
+        self.assertEqual(len(failures), 1)
+        self.assertEqual(failures[0]["service"], "RDS")
+        self.assertIsNone(failures[0]["required_permission"])
+        self.assertIn("not a missing IAM permission", failures[0]["reason"])
+        self.assertIn("rds.me-south-1.amazonaws.com", failures[0]["reason"])
+
+    def test_no_fallback_probes_when_normal_ec2_probe_succeeds(self):
+        """Happy path never invokes non-EC2 fallback probes."""
+        fake_session = MagicMock()
+        fake_session.client.return_value = MagicMock()
+        fallback_calls = []
+
+        with ExitStack() as stack:
+            stack.enter_context(patch("lambda_handler._probe_region_endpoint", return_value=(True, None)))
+            stack.enter_context(
+                patch(
+                    "lambda_handler._probe_service_endpoint",
+                    side_effect=lambda *args, **kwargs: (fallback_calls.append(args) or (True, None)),
+                )
+            )
+            for mod_name, fn_name in self.ALL_REGIONAL_PATCHES:
+                stack.enter_context(patch.object(getattr(lambda_handler, mod_name), fn_name, return_value=[]))
+
+            _res, statuses, failures = lambda_handler._scan_region_batch_local(
+                fake_session, ["us-east-1", "eu-west-1"], is_real_boto_session=True, deadline_s=10.0, probe_timeout_s=0.5, max_workers_cap=24
+            )
+
+        self.assertEqual(fallback_calls, [])
+        self.assertEqual(failures, [])
+        self.assertEqual(len(statuses), 28)
+
+    def test_all_regional_endpoints_unavailable_reports_each_service_host_honestly(self):
+        """When EC2 and all 6 non-EC2 endpoints fail, all 14 collectors fail with their own endpoint hosts and no IAM error."""
+        fake_session = MagicMock()
+        fake_session.client.return_value = MagicMock()
+
+        with ExitStack() as stack:
+            stack.enter_context(
+                patch(
+                    "lambda_handler._probe_region_endpoint",
+                    return_value=(False, "AWS regional endpoint ec2.me-south-1.amazonaws.com unreachable (connect timed out)"),
+                )
+            )
+            stack.enter_context(
+                patch(
+                    "lambda_handler._probe_service_endpoint",
+                    side_effect=lambda prefix, reg, timeout=2.5: (
+                        False,
+                        f"AWS regional endpoint {prefix}.{reg}.amazonaws.com unreachable (connect timed out)",
+                    ),
+                )
+            )
+            for mod_name, fn_name in self.ALL_REGIONAL_PATCHES:
+                stack.enter_context(patch.object(getattr(lambda_handler, mod_name), fn_name, return_value=[]))
+
+            _res, statuses, failures = lambda_handler._scan_region_batch_local(
+                fake_session, ["me-south-1"], is_real_boto_session=True, deadline_s=10.0, probe_timeout_s=0.5, max_workers_cap=24
+            )
+
+        self.assertEqual(len(failures), 14)
+        self.assertEqual(len(statuses), 14)
+        self.assertTrue(all(f["required_permission"] is None for f in failures))
+        cw_alarm_f = next(f for f in failures if f["label"] == "CloudWatch Alarms")
+        cw_logs_f = next(f for f in failures if f["label"] == "CloudWatch Log Groups")
+        self.assertIn("monitoring.me-south-1.amazonaws.com", cw_alarm_f["reason"])
+        self.assertIn("logs.me-south-1.amazonaws.com", cw_logs_f["reason"])
 
 
 class TestDoctorScopeExplanation(unittest.TestCase):

@@ -559,17 +559,60 @@ def _connect_tcp_dual_stack(
     return False, last_error or f"{label} unreachable"
 
 
-def _probe_region_endpoint(region: str, timeout: float = 1.2) -> tuple[bool, str | None]:
-    """Proxy-aware, dual-stack IPv4/IPv6 TCP preflight probe for an AWS regional endpoint.
+# Authoritative mapping of regional collector key -> actual AWS regional endpoint host prefix
+# (verified against botocore endpoint resolution for commercial AWS regions).
+COLLECTOR_ENDPOINT_PREFIX: dict[str, str] = {
+    "ec2_instances": "ec2",
+    "elastic_ips": "ec2",
+    "security_groups": "ec2",
+    "vpcs": "ec2",
+    "internet_gateways": "ec2",
+    "nat_gateways": "ec2",
+    "ebs_volumes": "ec2",
+    "snapshots": "ec2",
+    "lambda_functions": "lambda",
+    "rds_instances": "rds",
+    "dynamodb_tables": "dynamodb",
+    "cloudwatch_alarms": "monitoring",
+    "cloudwatch_log_groups": "logs",
+    "cloudtrail_trails": "cloudtrail",
+}
 
-    - Supports both IPv4 and IPv6 environments via `socket.AF_UNSPEC` (never fails solely
-      because IPv4 is unavailable on an IPv6-only network).
-    - Honors `HTTPS_PROXY`/`https_proxy`/`ALL_PROXY`/`all_proxy` and `NO_PROXY`/`no_proxy`:
-      when a corporate proxy applies to `ec2.<region>.amazonaws.com`, probes the proxy
-      endpoint instead of attempting a direct IPv4 socket that corporate firewalls block.
+_CONNECTIVITY_ERROR_PATTERNS = (
+    "endpoint connectivity could not be established",
+    "could not connect to the endpoint url",
+    "endpointconnectionerror",
+    "connecttimeouterror",
+    "readtimeouterror",
+    "connect timed out",
+    "probe timed out",
+    "dns resolution failed",
+    "dns resolution timed out",
+    "connection refused",
+    "connection reset",
+    "network is unreachable",
+    "name or service not known",
+    "nodename nor servname",
+    "unreachable",
+)
+
+
+def _is_connectivity_error_message(message: str | None) -> bool:
+    low = (message or "").lower()
+    if any(tok in low for tok in ("accessdenied", "unauthorizedoperation", "not authorized", "explicit deny")):
+        return False
+    return any(pat in low for pat in _CONNECTIVITY_ERROR_PATTERNS)
+
+
+def _probe_service_endpoint(endpoint_prefix: str, region: str, timeout: float = 1.2) -> tuple[bool, str | None]:
+    """Proxy-aware, dual-stack IPv4/IPv6 TCP preflight probe for a specific AWS regional service endpoint.
+
+    - Supports both IPv4 and IPv6 environments via `socket.AF_UNSPEC` with family interleaving
+      and bounded retries on transient timeouts.
+    - Honors `HTTPS_PROXY`/`https_proxy`/`ALL_PROXY`/`all_proxy` and `NO_PROXY`/`no_proxy`.
     - Never includes proxy credentials in error messages or logs.
     """
-    host = f"ec2.{region}.amazonaws.com"
+    host = f"{endpoint_prefix}.{region}.amazonaws.com"
     port = 443
     proxy_host, proxy_port, _proxy_scheme = _resolve_https_proxy(host, port)
     if proxy_host and proxy_port:
@@ -577,6 +620,11 @@ def _probe_region_endpoint(region: str, timeout: float = 1.2) -> tuple[bool, str
         return _connect_tcp_dual_stack(proxy_host, proxy_port, timeout, safe_proxy_label)
 
     return _connect_tcp_dual_stack(host, port, timeout, f"AWS regional endpoint {host}")
+
+
+def _probe_region_endpoint(region: str, timeout: float = 1.2) -> tuple[bool, str | None]:
+    """Fast-path regional connectivity probe targeting the EC2 endpoint (`ec2.<region>.amazonaws.com`)."""
+    return _probe_service_endpoint("ec2", region, timeout)
 
 
 def _scanner_status_entry(key: str, region: str, status: str, count: int, reason: str | None = None) -> dict:
@@ -654,9 +702,27 @@ def _scan_region_batch_local(
     future_to_task = {}
 
     try:
+        def _record_connectivity_failure(key: str, reg: str, detail_msg: str) -> None:
+            meta = SCANNER_METADATA[key]
+            err_reason = (
+                f"Region {reg}: endpoint connectivity could not be established "
+                f"({detail_msg}; not a missing IAM permission)"
+            )
+            entry = _scanner_status_entry(key, reg, "FAILED", 0, err_reason)
+            entry["required_permission"] = None
+            scanner_statuses.append(entry)
+            coverage_failures.append({
+                "service": meta["service"],
+                "label": meta["label"],
+                "region": reg,
+                "reason": err_reason,
+                "required_permission": None,
+            })
+
         if is_real_boto_session and regions:
             probe_workers = max(1, min(len(regions), min(max_workers_cap, 24)))
             probe_waves = (len(regions) + probe_workers - 1) // probe_workers
+            ec2_failed_regions: dict[str, str] = {}
             probe_executor = concurrent.futures.ThreadPoolExecutor(max_workers=probe_workers)
             try:
                 probe_futs = {
@@ -679,26 +745,13 @@ def _scan_region_batch_local(
                         except Exception as exc:
                             reachable, reason = False, f"AWS region {region} probe failed ({redact_credential_strings(str(exc))})"
                         if reachable:
+                            # Fast path: EC2 endpoint reachable -> run all regional collectors with zero extra probes
                             for key, fn in regional_scanners.items():
                                 future_to_task[executor.submit(fn, session, region)] = (key, region)
                         else:
-                            detail = reason or f"AWS regional endpoint ec2.{region}.amazonaws.com unreachable"
-                            err_reason = (
-                                f"Region {region}: endpoint connectivity could not be established "
-                                f"({detail}; not a missing IAM permission)"
+                            ec2_failed_regions[region] = (
+                                reason or f"AWS regional endpoint ec2.{region}.amazonaws.com unreachable"
                             )
-                            for key in regional_scanners:
-                                meta = SCANNER_METADATA[key]
-                                entry = _scanner_status_entry(key, region, "FAILED", 0, err_reason)
-                                entry["required_permission"] = None
-                                scanner_statuses.append(entry)
-                                coverage_failures.append({
-                                    "service": meta["service"],
-                                    "label": meta["label"],
-                                    "region": region,
-                                    "reason": err_reason,
-                                    "required_permission": None,
-                                })
                 except concurrent.futures.TimeoutError:
                     pass
 
@@ -706,25 +759,95 @@ def _scan_region_batch_local(
                     if pfut in completed_probes:
                         continue
                     pfut.cancel()
-                    err_reason = (
-                        f"Region {region}: endpoint connectivity could not be established "
-                        f"(AWS regional endpoint ec2.{region}.amazonaws.com probe timed out after {probe_timeout_s:.1f}s; "
-                        "not a missing IAM permission)"
+                    ec2_failed_regions[region] = (
+                        f"AWS regional endpoint ec2.{region}.amazonaws.com probe timed out after {probe_timeout_s:.1f}s"
                     )
-                    for key in regional_scanners:
-                        meta = SCANNER_METADATA[key]
-                        entry = _scanner_status_entry(key, region, "FAILED", 0, err_reason)
-                        entry["required_permission"] = None
-                        scanner_statuses.append(entry)
-                        coverage_failures.append({
-                            "service": meta["service"],
-                            "label": meta["label"],
-                            "region": region,
-                            "reason": err_reason,
-                            "required_permission": None,
-                        })
             finally:
                 probe_executor.shutdown(wait=False, cancel_futures=True)
+
+            # Service-aware fallback (ONLY for regions whose initial EC2 endpoint probe failed):
+            # Mark EC2-endpoint collectors (EC2, VPC, EBS) failed, and independently probe each
+            # non-EC2 regional service endpoint (lambda, rds, dynamodb, monitoring, logs, cloudtrail).
+            if ec2_failed_regions:
+                fallback_groups: list[tuple[str, str, list[str]]] = []
+                for region, ec2_detail in ec2_failed_regions.items():
+                    by_prefix: dict[str, list[str]] = {}
+                    for key in regional_scanners:
+                        prefix = COLLECTOR_ENDPOINT_PREFIX.get(key, "ec2")
+                        by_prefix.setdefault(prefix, []).append(key)
+
+                    for key in by_prefix.pop("ec2", []):
+                        _record_connectivity_failure(key, region, ec2_detail)
+
+                    for prefix, keys_for_prefix in by_prefix.items():
+                        fallback_groups.append((prefix, region, keys_for_prefix))
+
+                if fallback_groups:
+                    remaining_before_fallback = (started + deadline_s) - time.monotonic()
+                    if remaining_before_fallback <= 0.2:
+                        for prefix, region, keys_for_prefix in fallback_groups:
+                            detail = f"AWS regional endpoint {prefix}.{region}.amazonaws.com skipped (scan deadline reached)"
+                            for key in keys_for_prefix:
+                                _record_connectivity_failure(key, region, detail)
+                    else:
+                        fallback_timeout_s = min(probe_timeout_s, 2.5, max(0.2, remaining_before_fallback * 0.5))
+                        fallback_workers = max(1, min(len(fallback_groups), min(max_workers_cap, 12)))
+                        fallback_waves = (len(fallback_groups) + fallback_workers - 1) // fallback_workers
+                        fallback_wait_budget = min(
+                            max(0.4, fallback_timeout_s * fallback_waves + 0.8),
+                            max(0.2, remaining_before_fallback - 0.1),
+                        )
+                        fb_executor = concurrent.futures.ThreadPoolExecutor(max_workers=fallback_workers)
+                        try:
+                            fb_futs = {
+                                fb_executor.submit(_probe_service_endpoint, prefix, region, fallback_timeout_s): (
+                                    prefix,
+                                    region,
+                                    keys_for_prefix,
+                                )
+                                for prefix, region, keys_for_prefix in fallback_groups
+                            }
+                            fb_completed = set()
+                            try:
+                                for fbfut in concurrent.futures.as_completed(fb_futs, timeout=fallback_wait_budget):
+                                    fb_completed.add(fbfut)
+                                    prefix, region, keys_for_prefix = fb_futs[fbfut]
+                                    try:
+                                        svc_ok, svc_reason = fbfut.result()
+                                    except Exception as exc:
+                                        svc_ok = False
+                                        svc_reason = (
+                                            f"AWS regional endpoint {prefix}.{region}.amazonaws.com probe failed "
+                                            f"({redact_credential_strings(str(exc))})"
+                                        )
+                                    if svc_ok:
+                                        for key in keys_for_prefix:
+                                            future_to_task[executor.submit(regional_scanners[key], session, region)] = (
+                                                key,
+                                                region,
+                                            )
+                                    else:
+                                        detail = (
+                                            svc_reason
+                                            or f"AWS regional endpoint {prefix}.{region}.amazonaws.com unreachable"
+                                        )
+                                        for key in keys_for_prefix:
+                                            _record_connectivity_failure(key, region, detail)
+                            except concurrent.futures.TimeoutError:
+                                pass
+
+                            for fbfut, (prefix, region, keys_for_prefix) in fb_futs.items():
+                                if fbfut in fb_completed:
+                                    continue
+                                fbfut.cancel()
+                                detail = (
+                                    f"AWS regional endpoint {prefix}.{region}.amazonaws.com "
+                                    f"probe timed out after {fallback_timeout_s:.1f}s"
+                                )
+                                for key in keys_for_prefix:
+                                    _record_connectivity_failure(key, region, detail)
+                        finally:
+                            fb_executor.shutdown(wait=False, cancel_futures=True)
         else:
             for region in regions:
                 for key, fn in regional_scanners.items():
@@ -756,22 +879,42 @@ def _scan_region_batch_local(
                 except ScannerError as e:
                     resources[key].extend(e.resources)
                     state = "INCOMPLETE" if e.resources else "FAILED"
-                    scanner_statuses.append(_scanner_status_entry(key, region, state, len(e.resources), str(e)))
+                    raw_msg = redact_credential_strings(str(e))
+                    is_conn_err = _is_connectivity_error_message(raw_msg)
+                    reason_msg = (
+                        f"Region {region}: endpoint connectivity could not be established ({raw_msg}; not a missing IAM permission)"
+                        if is_conn_err and "not a missing iam permission" not in raw_msg.lower()
+                        else raw_msg
+                    )
+                    entry = _scanner_status_entry(key, region, state, len(e.resources), reason_msg)
+                    if is_conn_err:
+                        entry["required_permission"] = None
+                    scanner_statuses.append(entry)
                     coverage_failures.append({
                         "service": meta["service"],
                         "label": meta["label"],
                         "region": region,
-                        "reason": str(e),
-                        "required_permission": meta["permission"],
+                        "reason": reason_msg,
+                        "required_permission": None if is_conn_err else meta["permission"],
                     })
                 except Exception as e:
-                    scanner_statuses.append(_scanner_status_entry(key, region, "FAILED", 0, str(e)))
+                    raw_msg = redact_credential_strings(str(e))
+                    is_conn_err = _is_connectivity_error_message(raw_msg)
+                    reason_msg = (
+                        f"Region {region}: endpoint connectivity could not be established ({raw_msg}; not a missing IAM permission)"
+                        if is_conn_err and "not a missing iam permission" not in raw_msg.lower()
+                        else raw_msg
+                    )
+                    entry = _scanner_status_entry(key, region, "FAILED", 0, reason_msg)
+                    if is_conn_err:
+                        entry["required_permission"] = None
+                    scanner_statuses.append(entry)
                     coverage_failures.append({
                         "service": meta["service"],
                         "label": meta["label"],
                         "region": region,
-                        "reason": str(e),
-                        "required_permission": meta["permission"],
+                        "reason": reason_msg,
+                        "required_permission": None if is_conn_err else meta["permission"],
                     })
         except concurrent.futures.TimeoutError:
             pass

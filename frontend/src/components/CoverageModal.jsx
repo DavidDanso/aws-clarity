@@ -138,7 +138,9 @@ export default function CoverageModal({
                         Network / Timeout · Not an IAM Error
                       </span>
                     </div>
-                    <p className="text-orange-200/85 break-words">{grp.reason}</p>
+                    {(grp.reasons && grp.reasons.length > 0 ? grp.reasons : [grp.reason]).map((rText, rIdx) => (
+                      <p key={rIdx} className="text-orange-200/85 break-words">{rText}</p>
+                    ))}
                     <p className="text-[10px] text-slate-300 leading-relaxed">
                       Affected regional services ({grp.services.length}): {grp.services.join(", ")} (
                       {grp.collectorCount} regional collector{grp.collectorCount === 1 ? "" : "s"} could not run in{" "}

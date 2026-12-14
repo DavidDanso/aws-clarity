@@ -886,6 +886,21 @@ for (const [label, mutator] of invalidSkippedCases) {
   assert.equal(sgCheck.eval.label, "Not fully verified (31/32 regions checked; 1 unreachable)");
   const s3Check = evals.find((c) => c.id === "S3-002");
   assert.equal(s3Check.eval.status, "SKIPPED_OPTIONAL");
+
+  // Direct boto3 endpoint failure (EC2 reachable, RDS endpoint unreachable) classifies as connectivity, not IAM
+  const directRdsErr = {
+    service: "RDS",
+    label: "RDS Databases",
+    region: "me-south-1",
+    reason: 'Region me-south-1: endpoint connectivity could not be established (Could not connect to the endpoint URL: "https://rds.me-south-1.amazonaws.com/"; not a missing IAM permission)',
+    required_permission: null,
+  };
+  assert.equal(classifyCoverageFailure(directRdsErr), "ENDPOINT_UNREACHABLE");
+  const multiEndpointGroup = groupCoverageFailures([meFailures[0], directRdsErr]);
+  assert.equal(multiEndpointGroup.regionalConnectivityFailures.length, 1);
+  assert.equal(multiEndpointGroup.regionalConnectivityFailures[0].reasons.length, 2);
+  assert.deepEqual(multiEndpointGroup.regionalConnectivityFailures[0].services, ["EC2", "RDS"]);
+  assert.equal(multiEndpointGroup.nonConnectivityFailures.length, 0);
 }
 
 console.log("All Phase 2 frontend rule catalog, coverage/scoring integrity, and absolute-URL checks passed.");
