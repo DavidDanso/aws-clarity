@@ -3,6 +3,22 @@
 All notable changes to AWS Clarity are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.1.3] — 2026-12-14
+
+### Scanner Regional Connectivity & Doctor Diagnostics
+- Hardened dual-stack regional endpoint probing in `backend/lambda_handler.py` and `backend/local_engine.py`: interleaved IPv4/IPv6 candidate selection (up to 4 addresses), bounded single retry on transient TCP timeouts within a 4.0s per-probe budget (no retry on hard DNS/immediate socket errors), and multi-wave fair wait budgets capped by the overall scan deadline.
+- Added a service-aware regional connectivity fallback when `ec2.<region>.amazonaws.com:443` fails: EC2, VPC, and EBS collectors are marked connectivity-failed (`required_permission: null`) while `lambda`, `rds`, `dynamodb`, `monitoring` (CloudWatch Alarms), `logs` (CloudWatch Log Groups), and `cloudtrail` endpoints are independently probed under bounded concurrency and timeouts so reachable services are still assessed without adding extra probes on the healthy fast path.
+- Classified direct botocore/network endpoint connectivity failures with `required_permission: null` and explicit `(not a missing IAM permission)` messaging so network issues are never misattributed to missing IAM permissions.
+- Clarified `aws-clarity doctor` scope output (`backend/aws_clarity_cli.py`) to distinguish single-region permission checks (plus global IAM) from full multi-region scans across all enabled regions, and updated `docs/TROUBLESHOOTING.md`.
+- Added 13 controlled-mock regression tests in `backend/test_regional_coverage_diagnostics.py` covering dual-stack fallback, transient timeout recovery, multi-wave 32-region budgets, doctor scope messaging, and all service-aware partial/total regional failure scenarios.
+
+### Coverage Reporting Accuracy & Onboarding v2 Redesign
+- Updated dashboard coverage and checks modals (`frontend/src/utils/coverageSummary.js`, `frontend/src/utils/securityChecksCatalog.js`, `frontend/src/components/CoverageModal.jsx`, `frontend/src/components/ChecksCatalogModal.jsx`) to distinguish unverified checks caused by unreachable regions (`not fully verified — N region(s) unreachable`) from genuine security findings, group regional connectivity issues cleanly without `Required IAM action(s)`, and continue preserving `INCOMPLETE` status and withheld health scores whenever applicable checks are unverified.
+- Integrated the approved **Onboarding v2** technical field-manual redesign (`frontend/src/pages/SetupScreen.jsx`, `frontend/src/styles/onboarding-v2.css`, `frontend/src/components/onboarding/`, and self-hosted OFL fonts `Newsreader`, `Instrument Sans`, and `IBM Plex Mono` with zero external requests): clearer local-first privacy explanation distinguishing AWS Clarity's website and project servers from the local scanner, static data-flow diagram, guided 3-step workflow (`Install → Connect → Scan & review`), visible 9-service default coverage disclosure (`28` default read-only IAM actions, optional S3 checks disabled by default), dedicated read-only IAM role guidance, and preserved `connect-src 'none'` CSP.
+- Updated open public beta documentation (`docs/BETA_TESTER_GUIDE.md`, `docs/BETA_OPERATIONS_PLAN.md`, `docs/BETA_FEEDBACK.md`) without altering IAM permissions (28 default + 6 optional S3), AWS collector behavior, dashboard functionality, or the `aws-clarity-report/v1` report schema.
+
+---
+
 ## [1.1.2] — 2026-12-07
 
 ### Authentication Hardening & Beta Readiness
