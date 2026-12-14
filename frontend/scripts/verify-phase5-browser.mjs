@@ -325,7 +325,7 @@ try {
   const pkgVersion = pyprojectText.match(/^version\s*=\s*"([^"]+)"/m)?.[1];
   assert.ok(pkgVersion, "Unable to parse version from pyproject.toml");
   const setupText = await page.evaluate(() => document.body.innerText);
-  assert.ok(setupText.includes("Understand your AWS environment. Find what needs attention."));
+  assert.ok(setupText.includes("Scan your AWS account locally. Find security issues and resources that may be costing you unnecessarily."));
   assert.ok(setupText.includes(`Published release: AWS Clarity CLI v${pkgVersion}`));
   assert.ok(!setupText.toLowerCase().includes("not yet published"), "Outdated unpublished notice must not appear");
   const releaseHref = `https://github.com/DavidDanso/aws-clarity/releases/tag/v${pkgVersion}`;
