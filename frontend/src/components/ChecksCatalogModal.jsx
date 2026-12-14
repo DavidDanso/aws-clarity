@@ -98,7 +98,7 @@ export default function ChecksCatalogModal({ isOpen, onClose, evaluatedChecks = 
                 : []),
               { key: "passed", label: "Passed", count: checkCounts.passed, activeClass: "text-emerald-400 bg-emerald-500/10 border-emerald-500/20" },
               ...(checkCounts.failed > 0
-                ? [{ key: "failed", label: "Check Failed", count: checkCounts.failed, activeClass: "text-orange-300 bg-orange-500/10 border-orange-500/20" }]
+                ? [{ key: "failed", label: "Not Fully Verified", count: checkCounts.failed, activeClass: "text-orange-300 bg-orange-500/10 border-orange-500/20" }]
                 : []),
               ...(checkCounts.skippedOptional > 0
                 ? [{ key: "skippedOptional", label: "Skipped (Optional)", count: checkCounts.skippedOptional, activeClass: "text-sky-300 bg-sky-500/10 border-sky-500/20" }]
@@ -130,6 +130,14 @@ export default function ChecksCatalogModal({ isOpen, onClose, evaluatedChecks = 
           aria-label="Security and cost rules list"
           className="p-4 sm:p-5 overflow-y-auto space-y-3 text-xs flex-1"
         >
+          {checkCounts.failed > 0 && (
+            <div className="rounded-lg bg-orange-950/20 border border-orange-500/25 px-3 py-2 text-[11px] text-orange-200/90 leading-relaxed">
+              Checks marked <strong className="text-orange-200">Not Fully Verified</strong> could
+              not complete across every target region or resource due to collection or connectivity
+              errors. They represent coverage gaps, not confirmed security findings.
+            </div>
+          )}
+
           {filteredChecks.length === 0 ? (
             <div className="text-center py-8 text-slate-400">No checks match the current filter.</div>
           ) : (

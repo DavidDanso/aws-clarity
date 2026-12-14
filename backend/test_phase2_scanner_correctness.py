@@ -482,6 +482,7 @@ class TestPhase2RepresentativeAccountMatrix(unittest.TestCase):
         with patch("local_engine.verify_identity", return_value={"account_id": "123456789012", "caller_arn": "arn:aws:sts::123456789012:assumed-role/RO/t", "user_id": "A:t"}), \
              patch("local_engine.discover_enabled_regions", return_value=(["me-south-1", "us-east-1"], {"mode": "auto_discovered", "status": "COMPLETE", "count": 2})), \
              patch("lambda_handler._probe_region_endpoint", side_effect=lambda reg, timeout=3.0: (False, "connect timed out") if reg == "me-south-1" else (True, None)), \
+             patch("lambda_handler._probe_service_endpoint", side_effect=lambda prefix, reg, timeout=2.5: (False, f"AWS regional endpoint {prefix}.{reg}.amazonaws.com unreachable (connect timed out)") if reg == "me-south-1" else (True, None)), \
              patch("scanner.iam.scan_roles", return_value=[]), \
              patch("scanner.iam.scan_users", return_value=[]), \
              patch("lambda_handler._get_regional_scanners", return_value={

@@ -529,11 +529,19 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         return 2
 
     summary = result.get("summary") or {}
+    probe_region = result.get("probe_region", "us-east-1")
+    enabled_region_count = len(result["enabled_regions"])
     print(f"AWS Clarity Doctor v{CLI_VERSION} (local-only; zero data uploaded)")
     print(f"  AWS Account ID : {mask_account_id(result['account_id'])}")
     print(f"  Caller ARN     : {mask_caller_arn(result['caller_arn'])}")
-    print(f"  Probe Region   : {result.get('probe_region', 'us-east-1')}")
-    print(f"  Enabled Regions: {len(result['enabled_regions'])} ({result['region_discovery'].get('status')})")
+    print(f"  Probe Region   : {probe_region}")
+    print(f"  Enabled Regions: {enabled_region_count} ({result['region_discovery'].get('status')})")
+    print(
+        f"  Probe Scope    : Permissions were probed in {probe_region} (plus global IAM). "
+        f"A full assessment will also attempt all {enabled_region_count} enabled region"
+        f"{'' if enabled_region_count == 1 else 's'}, subject to regional endpoint availability "
+        "and region-specific policies."
+    )
     if summary:
         print(
             f"  Action Summary : {summary.get('passed', 0)} PASSED | "
@@ -608,12 +616,26 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     if result["status"] == "OK_WITH_UNTESTED":
         untested_count = len(result.get("untested_actions") or [])
         print(
-            f"\nAll testable permissions passed; {untested_count} resource-dependent action(s) were NOT_TESTED "
-            "because no matching resource existed in the probe region (they will be verified during `aws-clarity scan`)."
+            f"\nAll testable permissions passed in {probe_region} (plus global IAM); "
+            f"{untested_count} resource-dependent action(s) were NOT_TESTED because no matching "
+            "resource existed in the probe region (they will be verified during `aws-clarity scan`)."
         )
+        if enabled_region_count > 1:
+            print(
+                f"Note: `aws-clarity scan` will also attempt all {enabled_region_count} enabled regions; "
+                "use `--regions` to limit scope if any distant opt-in region is unreachable."
+            )
         return 0
 
-    print("\nAll required permissions tested and passed. Ready to run `aws-clarity scan`.")
+    print(
+        f"\nAll required permissions tested and passed in {probe_region} (plus global IAM). "
+        "Ready to run `aws-clarity scan`."
+    )
+    if enabled_region_count > 1:
+        print(
+            f"Note: A full assessment will also attempt all {enabled_region_count} enabled regions, "
+            "subject to regional endpoint availability and region-specific policies."
+        )
     return 0
 
 

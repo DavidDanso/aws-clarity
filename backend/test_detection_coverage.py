@@ -492,6 +492,14 @@ class TestAllRegionsAndIncompleteCoverage(unittest.TestCase):
                     side_effect=lambda reg, timeout=1.2: (False, "connect timed out") if reg == "me-south-1" else (True, None),
                 )
             )
+            stack.enter_context(
+                patch(
+                    "lambda_handler._probe_service_endpoint",
+                    side_effect=lambda prefix, reg, timeout=1.2: (False, f"AWS regional endpoint {prefix}.{reg}.amazonaws.com unreachable (connect timed out)")
+                    if reg == "me-south-1"
+                    else (True, None),
+                )
+            )
             for mod_name, fn_name in regional_patches:
                 mod = getattr(lambda_handler, mod_name)
                 m = stack.enter_context(patch.object(mod, fn_name, return_value=[]))

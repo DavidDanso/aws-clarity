@@ -4,7 +4,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { computeScore, normalizeCategory } from "../src/utils/securityScore.js";
 import { evaluateCheckStatus, SECURITY_CHECKS } from "../src/utils/securityChecksCatalog.js";
-import { summarizeCoverage, validateServiceCoverageMetadata } from "../src/utils/coverageSummary.js";
+import {
+  classifyCoverageFailure,
+  groupCoverageFailures,
+  summarizeCoverage,
+  validateServiceCoverageMetadata,
+} from "../src/utils/coverageSummary.js";
 import { SERVICE_COVERAGE_MATRIX } from "../src/utils/constants.js";
 import { buildDemoScanData } from "../src/data/demoScanData.js";
 
@@ -765,6 +770,137 @@ for (const [label, mutator] of invalidSkippedCases) {
   assert.equal(overviewCov.coverageMetadataInconsistent, true, `${label}: metadata inconsistent`);
   assert.equal(score.isAvailable, false, `${label}: score must be withheld`);
   assert.equal(score.score, null, `${label}: score must be null`);
+}
+
+// 8. Regional connectivity failure classification, grouping, and non-misleading rule summary (Scenarios 8, 10, 11, 12, 13, 15)
+{
+  const regions32 = Array.from({ length: 31 }, (_, i) => `us-reg-${i}`).concat(["me-south-1"]);
+  const regionalServices = ["EC2", "VPC", "Lambda", "RDS", "DynamoDB", "EBS", "CloudWatch", "CloudTrail"];
+  const connectivityReason =
+    "AWS regional endpoint ec2.me-south-1.amazonaws.com unreachable (connect timed out after 3.0s)";
+  const meFailures = [
+    { service: "EC2", label: "EC2 Instances", region: "me-south-1", reason: connectivityReason, required_permission: "ec2:DescribeInstances" },
+    { service: "EC2", label: "Elastic IPs", region: "me-south-1", reason: connectivityReason, required_permission: "ec2:DescribeAddresses" },
+    { service: "EC2", label: "Security Groups", region: "me-south-1", reason: connectivityReason, required_permission: "ec2:DescribeSecurityGroups" },
+    { service: "VPC", label: "VPCs", region: "me-south-1", reason: connectivityReason, required_permission: "ec2:DescribeVpcs" },
+    { service: "VPC", label: "Internet Gateways", region: "me-south-1", reason: connectivityReason, required_permission: "ec2:DescribeInternetGateways" },
+    { service: "VPC", label: "NAT Gateways", region: "me-south-1", reason: connectivityReason, required_permission: "ec2:DescribeNatGateways" },
+    { service: "Lambda", label: "Lambda Functions", region: "me-south-1", reason: connectivityReason, required_permission: "lambda:ListFunctions" },
+    { service: "RDS", label: "RDS Databases", region: "me-south-1", reason: connectivityReason, required_permission: "rds:DescribeDBInstances" },
+    { service: "DynamoDB", label: "DynamoDB Tables", region: "me-south-1", reason: connectivityReason, required_permission: "dynamodb:ListTables, dynamodb:DescribeTable" },
+    { service: "EBS", label: "EBS Volumes", region: "me-south-1", reason: connectivityReason, required_permission: "ec2:DescribeVolumes" },
+    { service: "EBS", label: "EBS Snapshots", region: "me-south-1", reason: connectivityReason, required_permission: "ec2:DescribeSnapshots" },
+    { service: "CloudWatch", label: "CloudWatch Alarms", region: "me-south-1", reason: connectivityReason, required_permission: "cloudwatch:DescribeAlarms" },
+    { service: "CloudWatch", label: "CloudWatch Log Groups", region: "me-south-1", reason: connectivityReason, required_permission: "logs:DescribeLogGroups" },
+    { service: "CloudTrail", label: "CloudTrail Trails", region: "me-south-1", reason: connectivityReason, required_permission: "cloudtrail:DescribeTrails, cloudtrail:GetTrailStatus" },
+  ];
+
+  // Failure classifier & grouper collapse 14 regional timeout rows into 1 regional connectivity issue, 0 IAM errors
+  assert.equal(classifyCoverageFailure(meFailures[0]), "ENDPOINT_UNREACHABLE");
+  assert.equal(classifyCoverageFailure({ reason: "AccessDenied: not authorized" }), "PERMISSION_DENIED");
+  assert.equal(classifyCoverageFailure({ reason: "ThrottlingException: Rate exceeded" }), "THROTTLING_OR_TRANSIENT");
+  const grouped = groupCoverageFailures(meFailures);
+  assert.equal(grouped.regionalConnectivityFailures.length, 1);
+  assert.equal(grouped.regionalConnectivityFailures[0].region, "me-south-1");
+  assert.equal(grouped.regionalConnectivityFailures[0].collectorCount, 14);
+  assert.equal(grouped.regionalConnectivityFailures[0].services.length, 8);
+  assert.equal(grouped.nonConnectivityFailures.length, 0);
+
+  const scannerStatuses = [];
+  for (const reg of regions32.slice(0, 31)) {
+    for (const svc of regionalServices) {
+      scannerStatuses.push({ service: svc, region: reg, status: "COMPLETED", count: 0 });
+    }
+  }
+  for (const f of meFailures) {
+    scannerStatuses.push({ service: f.service, region: f.region, status: "FAILED", count: 0, reason: f.reason });
+  }
+  scannerStatuses.push({ service: "IAM", region: "global", status: "COMPLETED", count: 1 });
+  scannerStatuses.push({ service: "S3", region: "global", status: "SKIPPED_OPTIONAL", count: 0 });
+
+  const svcSummary = SERVICE_COVERAGE_MATRIX.map((m) => {
+    if (m.service === "S3") return { service: "S3", status: "SKIPPED_OPTIONAL", resource_count: 0, failure_count: 0 };
+    if (m.service === "IAM") return { service: "IAM", status: "COMPLETE", resource_count: 1, failure_count: 0 };
+    const fCount = meFailures.filter((f) => f.service === m.service).length;
+    return { service: m.service, status: "INCOMPLETE", resource_count: 0, failure_count: fCount };
+  });
+
+  const iamUserWithTwoFindings = {
+    id: "AIDA00000000000000000",
+    name: "sample-user",
+    type: "iam_user",
+    service: "IAM",
+    status: "CRITICAL",
+    region: "global",
+    issues: [
+      { rule_id: "IAM-009", severity: "CRITICAL", category: "Security Risk", title: "IAM user does not have MFA enabled" },
+      { rule_id: "IAM-010", severity: "WARNING", category: "Security Risk", title: "Long-lived active IAM access key (>90 days)" },
+    ],
+    assessment: { status: "COMPLETE", checks: [{ rule_id: "IAM-009", status: "VIOLATED" }, { rule_id: "IAM-010", status: "VIOLATED" }, { rule_id: "IAM-011", status: "PASSED" }] },
+  };
+
+  const realLikeReport = {
+    schema_version: "aws-clarity-report/v1",
+    status: "INCOMPLETE",
+    partial: true,
+    coverage: {
+      status: "INCOMPLETE",
+      is_partial: true,
+      regions_scanned: regions32,
+      regions_succeeded: regions32.slice(0, 31),
+      regions_failed: ["me-south-1"],
+      services_skipped_optional: ["S3"],
+      service_summary: svcSummary,
+      scanner_statuses: scannerStatuses,
+      failures: meFailures,
+    },
+  };
+
+  const evals = SECURITY_CHECKS.map((check) => ({
+    ...check,
+    eval: evaluateCheckStatus(check, [iamUserWithTwoFindings], ["S3"], meFailures, scannerStatuses),
+  }));
+  const cov = summarizeCoverage(realLikeReport, evals, [iamUserWithTwoFindings]);
+  const score = computeScore([iamUserWithTwoFindings], cov.isIncomplete, []);
+
+  assert.equal(cov.isIncomplete, true, "Incomplete regional collection must stay INCOMPLETE");
+  assert.equal(score.isAvailable, false, "Health score must remain withheld");
+  assert.equal(cov.rulesEvaluated, 11);
+  assert.equal(cov.rulesFailed, 28);
+  assert.equal(cov.rulesSkippedOptional, 4);
+  assert.equal(cov.permissionFailures.length, 0, "Network timeouts must not count as permission failures");
+  assert.equal(cov.regionalConnectivityFailures.length, 1);
+  assert.equal(
+    cov.rulesSummaryText,
+    "11/43 rules evaluated (28 not fully verified — 1 region unreachable, 4 skipped)",
+    `Unexpected rulesSummaryText: ${cov.rulesSummaryText}`
+  );
+  assert.ok(!cov.rulesSummaryText.includes("28 failed"), "Must not mislabel incomplete regional checks as '28 failed'");
+
+  // Verify genuine security findings remain strictly 2 (IAM-009, IAM-010) and regional checks show 31/32 checked
+  const violated = evals.filter((c) => c.eval.status === "VIOLATED");
+  assert.deepEqual(violated.map((c) => c.id), ["IAM-009", "IAM-010"]);
+  const sgCheck = evals.find((c) => c.id === "SG-002");
+  assert.equal(sgCheck.eval.status, "CHECK_FAILED");
+  assert.equal(sgCheck.eval.failureKind, "REGIONAL_CONNECTIVITY");
+  assert.equal(sgCheck.eval.label, "Not fully verified (31/32 regions checked; 1 unreachable)");
+  const s3Check = evals.find((c) => c.id === "S3-002");
+  assert.equal(s3Check.eval.status, "SKIPPED_OPTIONAL");
+
+  // Direct boto3 endpoint failure (EC2 reachable, RDS endpoint unreachable) classifies as connectivity, not IAM
+  const directRdsErr = {
+    service: "RDS",
+    label: "RDS Databases",
+    region: "me-south-1",
+    reason: 'Region me-south-1: endpoint connectivity could not be established (Could not connect to the endpoint URL: "https://rds.me-south-1.amazonaws.com/"; not a missing IAM permission)',
+    required_permission: null,
+  };
+  assert.equal(classifyCoverageFailure(directRdsErr), "ENDPOINT_UNREACHABLE");
+  const multiEndpointGroup = groupCoverageFailures([meFailures[0], directRdsErr]);
+  assert.equal(multiEndpointGroup.regionalConnectivityFailures.length, 1);
+  assert.equal(multiEndpointGroup.regionalConnectivityFailures[0].reasons.length, 2);
+  assert.deepEqual(multiEndpointGroup.regionalConnectivityFailures[0].services, ["EC2", "RDS"]);
+  assert.equal(multiEndpointGroup.nonConnectivityFailures.length, 0);
 }
 
 console.log("All Phase 2 frontend rule catalog, coverage/scoring integrity, and absolute-URL checks passed.");
