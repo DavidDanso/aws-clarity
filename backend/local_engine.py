@@ -1383,7 +1383,7 @@ def run_local_scan(
             target_regions,
             is_real_boto_session=is_real_boto_session,
             deadline_s=deadline_s,
-            probe_timeout_s=3.0,
+            probe_timeout_s=4.0,
             max_workers_cap=24,
         )
         for key, items in reg_res.items():

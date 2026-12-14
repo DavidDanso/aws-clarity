@@ -71,6 +71,8 @@ export const SECURITY_CHECKS = [
   { id: "CT-003", name: "CloudTrail Log File Validation Disabled", service: "CloudTrail", resourceType: "cloudtrail_trail", severity: "WARNING", category: "Security Risk", whatItChecks: "Checks whether CloudTrail cryptographic log file integrity validation is enabled." },
 ];
 
+import { classifyCoverageFailure } from "./coverageSummary.js";
+
 /**
  * Evaluate the live scan status of a deterministic check against scanned resources.
  * Status values: VIOLATED | REVIEW | PASSED | CHECK_FAILED | SKIPPED_OPTIONAL | NOT_APPLICABLE
@@ -94,25 +96,63 @@ export function evaluateCheckStatus(
 
   const applicableResources = allResources.filter((r) => r.type === check.resourceType);
 
-  const serviceCollectionFailed =
-    (Array.isArray(scannerStatuses) &&
-      scannerStatuses.some(
-        (s) =>
-          s?.service === check.service &&
-          s?.status !== "COMPLETED" &&
-          s?.status !== "SKIPPED_OPTIONAL"
-      )) ||
-    (Array.isArray(coverageFailures) &&
-      coverageFailures.some((f) => f?.service === check.service));
+  const serviceStatuses = Array.isArray(scannerStatuses)
+    ? scannerStatuses.filter((s) => s?.service === check.service)
+    : [];
+  const serviceNonCompleted = serviceStatuses.filter(
+    (s) => s?.status !== "COMPLETED" && s?.status !== "SKIPPED_OPTIONAL"
+  );
+  const serviceFailureRows = Array.isArray(coverageFailures)
+    ? coverageFailures.filter((f) => f?.service === check.service)
+    : [];
+
+  const serviceCollectionFailed = serviceNonCompleted.length > 0 || serviceFailureRows.length > 0;
+
+  const failureReasonsSource =
+    serviceFailureRows.length > 0 ? serviceFailureRows : serviceNonCompleted;
+  const isPureRegionalConnectivityFailure =
+    serviceCollectionFailed &&
+    failureReasonsSource.length > 0 &&
+    failureReasonsSource.every((item) => classifyCoverageFailure(item) === "ENDPOINT_UNREACHABLE");
+
+  const completedRegionSet = new Set(
+    serviceStatuses
+      .filter((s) => s?.status === "COMPLETED" && typeof s?.region === "string" && s.region !== "global")
+      .map((s) => s.region)
+  );
+  const failedRegionSet = new Set(
+    failureReasonsSource
+      .filter((item) => typeof item?.region === "string" && item.region !== "global")
+      .map((item) => item.region)
+  );
+
+  const buildIncompleteLabel = (resourceFailedCount, resourcePassedCount) => {
+    if (resourceFailedCount > 0 && resourcePassedCount > 0) {
+      return `Not fully verified (${resourcePassedCount} verified, ${resourceFailedCount} failed)`;
+    }
+    if (resourceFailedCount > 0) {
+      return `Not fully verified (${resourceFailedCount} check error${resourceFailedCount === 1 ? "" : "s"})`;
+    }
+    if (isPureRegionalConnectivityFailure) {
+      const unreachableCount = failedRegionSet.size || 1;
+      const completedCount = completedRegionSet.size;
+      if (completedCount > 0) {
+        return `Not fully verified (${completedCount}/${completedCount + unreachableCount} regions checked; ${unreachableCount} unreachable)`;
+      }
+      return `Not fully verified (${unreachableCount} region${unreachableCount === 1 ? "" : "s"} unreachable)`;
+    }
+    return "Not fully verified (collection incomplete)";
+  };
 
   if (applicableResources.length === 0) {
     if (serviceCollectionFailed) {
       return {
         status: "CHECK_FAILED",
+        failureKind: isPureRegionalConnectivityFailure ? "REGIONAL_CONNECTIVITY" : "COLLECTION_ERROR",
         flaggedCount: 0,
         failedCount: 1,
         flaggedResources: [],
-        label: "Check failed (collection error)",
+        label: buildIncompleteLabel(0, 0),
       };
     }
     return {
@@ -170,15 +210,16 @@ export function evaluateCheckStatus(
     const passedCount = applicableResources.length - failedCount;
     return {
       status: "CHECK_FAILED",
+      failureKind:
+        failedCount > 0
+          ? "RESOURCE_CHECK_ERROR"
+          : isPureRegionalConnectivityFailure
+          ? "REGIONAL_CONNECTIVITY"
+          : "COLLECTION_ERROR",
       flaggedCount: 0,
       failedCount: failedCount || 1,
       flaggedResources: [],
-      label:
-        failedCount > 0 && passedCount > 0
-          ? `Check failed (${passedCount} verified, ${failedCount} failed)`
-          : failedCount > 0
-          ? `Check failed (${failedCount})`
-          : `Check failed (partial region/service error)`,
+      label: buildIncompleteLabel(failedCount, passedCount),
     };
   }
 

@@ -434,16 +434,60 @@ def _resolve_addrinfo_with_timeout(
     return result_box["infos"], result_box["error"], False
 
 
+def _interleave_addrinfos(infos: list, max_candidates: int = 4) -> list:
+    """Interleave IPv4/IPv6 candidates so unreachable addresses of one family never starve the other.
+
+    Preserves the first-returned family's priority (so IPv4-first or IPv6-first OS order is
+    respected) while alternating families and capping candidates to avoid over-splitting
+    the connection timeout budget across many DNS A/AAAA records.
+    """
+    if not infos:
+        return []
+    buckets: dict[int, list] = {}
+    family_order: list[int] = []
+    for item in infos:
+        af = item[0]
+        if af not in buckets:
+            buckets[af] = []
+            family_order.append(af)
+        buckets[af].append(item)
+
+    interleaved = []
+    idx = 0
+    while len(interleaved) < max_candidates:
+        added_any = False
+        for af in family_order:
+            if idx < len(buckets[af]):
+                interleaved.append(buckets[af][idx])
+                added_any = True
+                if len(interleaved) >= max_candidates:
+                    break
+        if not added_any:
+            break
+        idx += 1
+    return interleaved
+
+
 def _connect_tcp_dual_stack(
     connect_host: str,
     connect_port: int,
     timeout: float,
     label: str,
+    max_attempts: int = 2,
 ) -> tuple[bool, str | None]:
-    """Dual-stack IPv4/IPv6 TCP connectivity check (`socket.AF_UNSPEC`) with bounded deadline."""
+    """Dual-stack IPv4/IPv6 TCP connectivity check (`socket.AF_UNSPEC`) with bounded deadline and retry.
+
+    - Bounds DNS resolution and all TCP connect attempts within a single total `timeout` budget.
+    - Interleaves IPv4 and IPv6 candidates so a silent blackhole in one address family never
+      starves a reachable address in the other family.
+    - Performs at most 1 bounded retry (`max_attempts=2`) strictly on transient TCP connect
+      timeouts when sufficient budget remains; never retries hard DNS failures or immediate
+      socket errors when no timeout occurred.
+    """
     budget = max(0.1, float(timeout))
     deadline = time.monotonic() + budget
-    infos, dns_err, dns_timed_out = _resolve_addrinfo_with_timeout(connect_host, connect_port, budget)
+    dns_budget = min(budget, max(0.15, budget * 0.5)) if budget >= 0.4 else budget
+    infos, dns_err, dns_timed_out = _resolve_addrinfo_with_timeout(connect_host, connect_port, dns_budget)
     if dns_timed_out:
         return False, f"{label} DNS resolution timed out after {budget:.1f}s"
     if isinstance(dns_err, socket.gaierror):
@@ -456,36 +500,62 @@ def _connect_tcp_dual_stack(
     if not infos:
         return False, f"Could not resolve {label}"
 
+    candidates = _interleave_addrinfos(infos, max_candidates=4)
+    allowed_attempts = max(1, min(2, int(max_attempts)))
     last_error: str | None = None
-    timed_out = False
-    total_addrs = len(infos)
-    for idx, (af, socktype, proto, _, sa) in enumerate(infos):
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            timed_out = True
-            break
-        addrs_left = total_addrs - idx
-        per_addr_timeout = remaining if addrs_left <= 1 else min(remaining, max(0.25, remaining / addrs_left))
-        sock = None
-        try:
-            sock = socket.socket(af, socktype, proto)
-            sock.settimeout(per_addr_timeout)
-            sock.connect(sa)
-            return True, None
-        except (socket.timeout, TimeoutError):
-            timed_out = True
-            last_error = f"{label} unreachable (connect timed out after {timeout:.1f}s)"
-        except OSError as e:
-            last_error = f"{label} unreachable ({redact_credential_strings(str(e))})"
-        finally:
-            if sock is not None:
-                try:
-                    sock.close()
-                except Exception:
-                    pass
+    any_timed_out = False
+    attempts_made = 0
 
-    if timed_out and not last_error:
-        return False, f"{label} unreachable (connect timed out after {timeout:.1f}s)"
+    for attempt_idx in range(allowed_attempts):
+        remaining_total = deadline - time.monotonic()
+        if remaining_total <= 0.05:
+            any_timed_out = True
+            break
+
+        attempts_made += 1
+        attempts_left = allowed_attempts - attempt_idx
+        attempt_budget = remaining_total if attempts_left <= 1 else max(0.1, remaining_total / attempts_left)
+        attempt_deadline = min(deadline, time.monotonic() + attempt_budget)
+        pass_timed_out = False
+
+        for idx, (af, socktype, proto, _, sa) in enumerate(candidates):
+            remaining_pass = attempt_deadline - time.monotonic()
+            if remaining_pass <= 0.02:
+                pass_timed_out = True
+                any_timed_out = True
+                break
+            addrs_left = len(candidates) - idx
+            per_addr_timeout = (
+                remaining_pass
+                if addrs_left <= 1
+                else min(remaining_pass, max(0.2, remaining_pass / addrs_left))
+            )
+            sock = None
+            try:
+                sock = socket.socket(af, socktype, proto)
+                sock.settimeout(per_addr_timeout)
+                sock.connect(sa)
+                return True, None
+            except (socket.timeout, TimeoutError):
+                pass_timed_out = True
+                any_timed_out = True
+                last_error = f"{label} unreachable (connect timed out after {budget:.1f}s)"
+            except OSError as e:
+                last_error = f"{label} unreachable ({redact_credential_strings(str(e))})"
+            finally:
+                if sock is not None:
+                    try:
+                        sock.close()
+                    except Exception:
+                        pass
+
+        # Only retry when this pass hit a transient timeout and meaningful budget remains
+        if not pass_timed_out:
+            break
+
+    if any_timed_out:
+        attempt_note = f" across {attempts_made} attempt{'s' if attempts_made != 1 else ''}" if attempts_made > 1 else ""
+        return False, f"{label} unreachable (connect timed out after {budget:.1f}s{attempt_note})"
     return False, last_error or f"{label} unreachable"
 
 
@@ -585,15 +655,19 @@ def _scan_region_batch_local(
 
     try:
         if is_real_boto_session and regions:
-            probe_executor = concurrent.futures.ThreadPoolExecutor(max_workers=min(16, len(regions)))
+            probe_workers = max(1, min(len(regions), min(max_workers_cap, 24)))
+            probe_waves = (len(regions) + probe_workers - 1) // probe_workers
+            probe_executor = concurrent.futures.ThreadPoolExecutor(max_workers=probe_workers)
             try:
                 probe_futs = {
                     probe_executor.submit(_probe_region_endpoint, region, probe_timeout_s): region
                     for region in regions
                 }
                 completed_probes = set()
+                # Scale wait budget fairly for multi-wave region lists (e.g. 32 regions across 24 workers)
+                # while remaining strictly bounded by the overall scan deadline.
                 probe_wait_budget = min(
-                    max(0.5, probe_timeout_s + 0.5),
+                    max(0.5, probe_timeout_s * probe_waves + 1.0),
                     max(0.5, (started + deadline_s) - time.monotonic()),
                 )
                 try:
@@ -608,16 +682,22 @@ def _scan_region_batch_local(
                             for key, fn in regional_scanners.items():
                                 future_to_task[executor.submit(fn, session, region)] = (key, region)
                         else:
-                            err_reason = reason or f"AWS region {region} endpoint unreachable"
+                            detail = reason or f"AWS regional endpoint ec2.{region}.amazonaws.com unreachable"
+                            err_reason = (
+                                f"Region {region}: endpoint connectivity could not be established "
+                                f"({detail}; not a missing IAM permission)"
+                            )
                             for key in regional_scanners:
                                 meta = SCANNER_METADATA[key]
-                                scanner_statuses.append(_scanner_status_entry(key, region, "FAILED", 0, err_reason))
+                                entry = _scanner_status_entry(key, region, "FAILED", 0, err_reason)
+                                entry["required_permission"] = None
+                                scanner_statuses.append(entry)
                                 coverage_failures.append({
                                     "service": meta["service"],
                                     "label": meta["label"],
                                     "region": region,
                                     "reason": err_reason,
-                                    "required_permission": meta["permission"],
+                                    "required_permission": None,
                                 })
                 except concurrent.futures.TimeoutError:
                     pass
@@ -626,16 +706,22 @@ def _scan_region_batch_local(
                     if pfut in completed_probes:
                         continue
                     pfut.cancel()
-                    err_reason = f"AWS regional endpoint ec2.{region}.amazonaws.com probe timed out after {probe_timeout_s:.1f}s"
+                    err_reason = (
+                        f"Region {region}: endpoint connectivity could not be established "
+                        f"(AWS regional endpoint ec2.{region}.amazonaws.com probe timed out after {probe_timeout_s:.1f}s; "
+                        "not a missing IAM permission)"
+                    )
                     for key in regional_scanners:
                         meta = SCANNER_METADATA[key]
-                        scanner_statuses.append(_scanner_status_entry(key, region, "FAILED", 0, err_reason))
+                        entry = _scanner_status_entry(key, region, "FAILED", 0, err_reason)
+                        entry["required_permission"] = None
+                        scanner_statuses.append(entry)
                         coverage_failures.append({
                             "service": meta["service"],
                             "label": meta["label"],
                             "region": region,
                             "reason": err_reason,
-                            "required_permission": meta["permission"],
+                            "required_permission": None,
                         })
             finally:
                 probe_executor.shutdown(wait=False, cancel_futures=True)

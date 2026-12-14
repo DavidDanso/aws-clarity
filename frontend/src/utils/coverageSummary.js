@@ -13,6 +13,74 @@ function isPlainObject(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
+const ENDPOINT_CONNECTIVITY_PATTERN =
+  /(endpoint connectivity could not be established|regional endpoint .* unreachable|connect timed out|probe timed out|dns resolution (failed|timed out)|https proxy .* unreachable|network is unreachable)/i;
+const PERMISSION_DENIED_PATTERN =
+  /(accessdenied|unauthorizedoperation|not authorized|explicit deny|authfailure)/i;
+const THROTTLING_PATTERN =
+  /(throttl|requestlimitexceeded|toomanyrequests|serviceunavailable)/i;
+
+/**
+ * Classify a coverage failure reason so network/endpoint reachability failures are
+ * never mispresented as missing IAM permissions.
+ */
+export function classifyCoverageFailure(failure) {
+  const reason = typeof failure?.reason === "string" ? failure.reason : "";
+  if (ENDPOINT_CONNECTIVITY_PATTERN.test(reason)) {
+    return "ENDPOINT_UNREACHABLE";
+  }
+  if (PERMISSION_DENIED_PATTERN.test(reason)) {
+    return "PERMISSION_DENIED";
+  }
+  if (THROTTLING_PATTERN.test(reason)) {
+    return "THROTTLING_OR_TRANSIENT";
+  }
+  return "COLLECTION_ERROR";
+}
+
+/**
+ * Group regional endpoint connectivity failures by region (so 1 unreachable region
+ * does not display as 14 separate IAM permission failures) while keeping permission
+ * and service-specific errors individually inspectable.
+ */
+export function groupCoverageFailures(failures = []) {
+  const byRegion = new Map();
+  const nonConnectivityFailures = [];
+
+  for (const failure of Array.isArray(failures) ? failures : []) {
+    if (!isPlainObject(failure)) continue;
+    const category = classifyCoverageFailure(failure);
+    if (category === "ENDPOINT_UNREACHABLE" && typeof failure.region === "string" && failure.region.trim() && failure.region !== "global") {
+      const region = failure.region.trim();
+      if (!byRegion.has(region)) {
+        byRegion.set(region, {
+          region,
+          category,
+          reason: failure.reason || `Region ${region}: endpoint connectivity could not be established.`,
+          services: [],
+          labels: [],
+          collectorCount: 0,
+        });
+      }
+      const grp = byRegion.get(region);
+      grp.collectorCount += 1;
+      if (typeof failure.service === "string" && failure.service.trim() && !grp.services.includes(failure.service.trim())) {
+        grp.services.push(failure.service.trim());
+      }
+      if (typeof failure.label === "string" && failure.label.trim() && !grp.labels.includes(failure.label.trim())) {
+        grp.labels.push(failure.label.trim());
+      }
+    } else {
+      nonConnectivityFailures.push({ ...failure, category });
+    }
+  }
+
+  return {
+    regionalConnectivityFailures: Array.from(byRegion.values()),
+    nonConnectivityFailures,
+  };
+}
+
 function isValidNonNegativeFiniteNumber(value) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
@@ -413,12 +481,29 @@ export function summarizeCoverage(scanResults = {}, evaluatedChecks = [], allRes
         : `${servicesCompleteCount}/${servicesTargetCount} services complete`;
   }
 
+  const { regionalConnectivityFailures, nonConnectivityFailures } = groupCoverageFailures(failures);
+  const permissionFailures = nonConnectivityFailures.filter((f) => f.category === "PERMISSION_DENIED");
+
   let rulesSummaryText;
   if (!rulesCanVerifyEvaluated) {
     rulesSummaryText = `${rulesAvailable} rules available (coverage unverified)`;
   } else {
     const qualifiers = [];
-    if (rulesFailed > 0) qualifiers.push(`${rulesFailed} failed`);
+    if (rulesFailed > 0) {
+      if (regionalConnectivityFailures.length > 0 && nonConnectivityFailures.length === 0) {
+        const regCount = regionalConnectivityFailures.length;
+        qualifiers.push(
+          `${rulesFailed} not fully verified — ${regCount} region${regCount === 1 ? "" : "s"} unreachable`
+        );
+      } else if (regionsFailed.length > 0) {
+        const regCount = regionsFailed.length;
+        qualifiers.push(
+          `${rulesFailed} not fully verified — collection incomplete in ${regCount} region${regCount === 1 ? "" : "s"}`
+        );
+      } else {
+        qualifiers.push(`${rulesFailed} not fully verified — collection incomplete`);
+      }
+    }
     if (rulesUnverified > 0) qualifiers.push(`${rulesUnverified} unverified`);
     if (rulesSkippedOptional > 0) qualifiers.push(`${rulesSkippedOptional} skipped`);
     if (coverageMetadataInconsistent && rulesUnverified === 0 && rulesFailed === 0) {
@@ -433,6 +518,9 @@ export function summarizeCoverage(scanResults = {}, evaluatedChecks = [], allRes
   return {
     coverage,
     failures,
+    regionalConnectivityFailures,
+    nonConnectivityFailures,
+    permissionFailures,
     scannerStatuses,
     hasServiceSummary: !coverageMetadataMissing,
     coverageMetadataMissing,
@@ -464,6 +552,7 @@ export function summarizeCoverage(scanResults = {}, evaluatedChecks = [], allRes
     rulesEvaluated,
     rulesSkippedOptional,
     rulesFailed,
+    rulesNotFullyVerified: rulesFailed,
     rulesUnverified,
     rulesCanVerifyEvaluated,
     serviceSummaryText,
