@@ -241,18 +241,17 @@ function CopyButton({ isCopied, onClick, label = "command" }) {
 function InlineDisclosure({
   title,
   subtitle = "",
-  engineerBadge = false,
   isOpen,
   onToggle,
   children,
 }) {
   return (
-    <div className="border-t border-[var(--ob-rule)] first:border-t-0">
+    <div data-open={isOpen ? "true" : "false"} className="ob-disclosure-row">
       <button
         type="button"
         aria-expanded={isOpen}
         onClick={onToggle}
-        className="w-full flex items-start gap-3 py-3.5 text-left text-sm sm:text-[15px] font-semibold text-[var(--ob-ink)] hover:text-[var(--ob-secondary)] transition-colors cursor-pointer bg-transparent border-0"
+        className="ob-disclosure-trigger text-sm sm:text-[15px] font-semibold"
       >
         <svg
           aria-hidden="true"
@@ -263,17 +262,14 @@ function InlineDisclosure({
           fill="none"
           stroke="currentColor"
           strokeWidth="2.2"
-          className={`mt-1 shrink-0 text-[var(--ob-secondary)] transition-transform ${
+          className={`ob-disclosure-chevron mt-1 shrink-0 text-[var(--ob-secondary)] ${
             isOpen ? "rotate-90" : ""
           }`}
         >
           <polyline points="9 18 15 12 9 6" />
         </svg>
         <span className="min-w-0 flex-1">
-          <span className="flex flex-wrap items-center gap-2">
-            <span>{title}</span>
-            {engineerBadge && <span className="ob-eng-tag">For engineers</span>}
-          </span>
+          <span className="block">{title}</span>
           {subtitle && (
             <span className="block text-sm font-normal text-[var(--ob-ink-muted)] mt-0.5 leading-snug">
               {subtitle}
@@ -282,7 +278,7 @@ function InlineDisclosure({
         </span>
       </button>
       {isOpen && (
-        <div className="pb-4 pl-7 text-sm sm:text-[15px] text-[var(--ob-ink-muted)] space-y-3 leading-relaxed">
+        <div className="pb-4 pl-7 pr-1 text-sm sm:text-[15px] text-[var(--ob-ink-muted)] space-y-3 leading-relaxed">
           {children}
         </div>
       )}
@@ -543,32 +539,51 @@ export default function SetupScreen({
         className="hidden"
       />
 
-      {/* A. Field-Manual Top Bar */}
+      {/* A. Field-Manual Top Bar with Custom AWS Clarity Mark */}
       <header className="ob-rule-bottom">
-        <div className="clarity-shell py-4">
+        <div className="clarity-shell py-3.5">
           <div className="flex items-center justify-between gap-4">
-            <div className="flex items-center gap-3 min-w-0">
-              <span
+            <div className="flex items-center gap-2.5 min-w-0">
+              <svg
                 aria-hidden="true"
-                className="w-7 h-7 flex items-center justify-center border border-[var(--ob-ink)] bg-[var(--ob-paper-raised)] text-[var(--ob-ink)] shrink-0"
+                width="28"
+                height="28"
+                viewBox="0 0 28 28"
+                fill="none"
+                className="shrink-0"
               >
-                <svg
-                  width="15"
-                  height="15"
-                  viewBox="0 0 16 16"
-                  fill="none"
-                  stroke="currentColor"
+                <rect
+                  x="1"
+                  y="1"
+                  width="26"
+                  height="26"
+                  rx="3"
+                  fill="var(--ob-paper-raised)"
+                  stroke="var(--ob-ink)"
+                  strokeWidth="1.5"
+                />
+                <path
+                  d="M7 10V7H10M18 7H21V10M21 18V21H18M10 21H7V18"
+                  stroke="var(--ob-secondary)"
                   strokeWidth="1.6"
-                >
-                  <rect x="2" y="2" width="12" height="12" />
-                  <line x1="2" y1="6" x2="14" y2="6" />
-                  <line x1="6.5" y1="6" x2="6.5" y2="14" />
-                </svg>
-              </span>
-              <div className="flex flex-wrap items-baseline gap-x-2.5 min-w-0">
+                  strokeLinecap="square"
+                />
+                <path
+                  d="M14 9.5L18.5 14L14 18.5L9.5 14Z"
+                  fill="var(--ob-accent-soft)"
+                  stroke="var(--ob-ink)"
+                  strokeWidth="1.4"
+                />
+                <circle cx="14" cy="14" r="1.6" fill="var(--ob-secondary)" />
+              </svg>
+              <div className="flex flex-wrap items-center gap-x-2.5 min-w-0">
                 <span className="ob-display text-lg font-semibold tracking-tight truncate">
                   AWS Clarity
                 </span>
+                <span
+                  aria-hidden="true"
+                  className="hidden sm:inline-block h-3.5 w-px bg-[var(--ob-rule)]"
+                />
                 <span className="hidden sm:inline ob-mono text-[11px] uppercase tracking-wider text-[var(--ob-ink-subtle)]">
                   CLI v{RELEASE_VERSION} · Read-Only
                 </span>
@@ -715,14 +730,15 @@ export default function SetupScreen({
         {/* B. Asymmetric 12-Col Hero with Integrated Static Data-Flow Diagram */}
         <section
           aria-labelledby="hero-heading"
-          className="pt-7 pb-10 sm:pt-10 sm:pb-14 lg:pt-12 lg:pb-14 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start"
+          className="pt-6 pb-8 sm:pt-8 sm:pb-10 lg:pt-10 lg:pb-12 grid grid-cols-1 lg:grid-cols-12 gap-7 lg:gap-9 items-start"
         >
           {/* Left Reading Column (7 cols): What, Why-Safe, Next Action */}
-          <div className="lg:col-span-7 space-y-5">
-            <p className="ob-kicker">Local AWS Field Assessment · Read-Only</p>
+          <div className="lg:col-span-7 space-y-4">
+            <p className="ob-kicker">Local AWS Assessment · Read-Only</p>
 
             <h1 id="hero-heading" className="ob-hero-h1">
-              Understand your AWS environment. Find what needs attention.
+              Scan your AWS account locally. Find security issues and resources that may be costing
+              you unnecessarily.
             </h1>
 
             <p className="text-base sm:text-[17px] text-[var(--ob-ink-muted)] leading-relaxed max-w-[58ch]">
@@ -833,7 +849,7 @@ export default function SetupScreen({
           ref={workspaceRef}
           id="onboarding-workspace"
           aria-labelledby="workspace-heading"
-          className="py-12 sm:py-16 ob-rule-top space-y-8"
+          className="py-8 sm:py-11 ob-rule-top space-y-6"
         >
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
             <div className="lg:col-span-8 space-y-2">
@@ -1049,12 +1065,11 @@ export default function SetupScreen({
                   </p>
                 </div>
 
-                {/* Integrity Verification Disclosure (For engineers) */}
+                {/* Integrity Verification Disclosure */}
                 <div className="ob-rule-y">
                   <InlineDisclosure
                     title="Verify the download's integrity"
                     subtitle="Optional SHA-256 checksum and GitHub SLSA build provenance checks"
-                    engineerBadge
                     isOpen={Boolean(openPanels["verify-release"])}
                     onToggle={() => togglePanel("verify-release")}
                   >
@@ -1184,31 +1199,35 @@ export default function SetupScreen({
                   </div>
                 </div>
 
-                {/* 9 Default Service Groups Overview */}
+                {/* Compact 9 Default Service Groups Summary */}
                 <div className="space-y-3 py-4 ob-rule-y">
-                  <div className="space-y-1">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
                     <p className="text-sm font-semibold text-[var(--ob-ink)]">
-                      What AWS Clarity checks by default
+                      What AWS Clarity checks
                     </p>
-                    <p className="text-sm text-[var(--ob-ink-muted)] leading-relaxed">
-                      AWS Clarity checks nine supported AWS service groups using{" "}
-                      {DEFAULT_ZERO_COST_IAM_ACTIONS.length} read-only AWS permissions. It inspects
-                      supported configuration and resource metadata, not your application data.
-                    </p>
+                    <span className="ob-mono text-xs text-[var(--ob-ink-subtle)]">
+                      {DEFAULT_SERVICES.length} AWS service groups ·{" "}
+                      {DEFAULT_ZERO_COST_IAM_ACTIONS.length} default read-only actions
+                    </span>
                   </div>
-                  <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-5 gap-y-2 pt-1 text-sm">
+                  <p className="text-sm text-[var(--ob-ink-muted)] leading-relaxed">
+                    Checks nine supported AWS service groups using{" "}
+                    {DEFAULT_ZERO_COST_IAM_ACTIONS.length} read-only AWS permissions. It inspects
+                    configuration metadata only, not your application data.
+                  </p>
+                  <ul
+                    aria-label="Default supported AWS service groups"
+                    className="flex flex-wrap gap-1.5 pt-0.5"
+                  >
                     {DEFAULT_SERVICE_GROUPS.map((svc) => (
-                      <li key={svc.name} className="leading-snug">
-                        <strong className="ob-mono text-xs font-medium text-[var(--ob-secondary)]">
-                          {svc.name}
-                        </strong>{" "}
-                        <span className="text-[var(--ob-ink-muted)]">{svc.summary}.</span>
+                      <li key={svc.name} className="ob-service-chip">
+                        {svc.name}
                       </li>
                     ))}
                   </ul>
-                  <p className="text-xs text-[var(--ob-ink-subtle)] pt-1">
-                    Zero write, delete, stop, or modify actions are requested. S3 checks stay off
-                    by default, and S3 object contents are never read.
+                  <p className="text-xs text-[var(--ob-ink-subtle)]">
+                    S3 is optional and disabled by default (S3 object contents are never read). Zero
+                    write, delete, stop, or modify actions are requested.
                   </p>
                 </div>
 
@@ -1240,15 +1259,24 @@ export default function SetupScreen({
                   </p>
                 </div>
 
-                {/* Two Technical Disclosures Marked "For engineers" */}
+                {/* Two Compact Expandable Disclosures */}
                 <div className="ob-rule-y">
                   <InlineDisclosure
-                    title="What exactly can AWS Clarity access?"
-                    subtitle="Inspect the 28 default read-only IAM actions, S3 exclusion, and policy JSON"
-                    engineerBadge
+                    title="See exact resources and permissions"
+                    subtitle="Resource types for all 9 default services, 28 IAM actions, S3 exclusion, and policy JSON"
                     isOpen={Boolean(openPanels["iam-details"])}
                     onToggle={() => togglePanel("iam-details")}
                   >
+                    <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-2 pb-3 ob-rule-bottom text-sm">
+                      {DEFAULT_SERVICE_GROUPS.map((svc) => (
+                        <li key={svc.name} className="leading-snug">
+                          <strong className="ob-mono text-xs font-medium text-[var(--ob-secondary)]">
+                            {svc.name}:
+                          </strong>{" "}
+                          <span className="text-[var(--ob-ink-muted)]">{svc.summary}.</span>
+                        </li>
+                      ))}
+                    </ul>
                     <p>
                       The default assessment requests{" "}
                       <strong className="text-[var(--ob-ink)]">
@@ -1375,7 +1403,6 @@ export default function SetupScreen({
                   <InlineDisclosure
                     title="Need to configure read-only AWS access?"
                     subtitle="Optional CloudFormation role template, ExternalId guidance, and MFA profiles"
-                    engineerBadge
                     isOpen={Boolean(openPanels["role-setup"])}
                     onToggle={() => togglePanel("role-setup")}
                   >
@@ -1557,12 +1584,11 @@ export default function SetupScreen({
                     your computer. It is never uploaded to any server.
                   </p>
 
-                  {/* Optional S3 & Region Options Disclosure (For engineers) */}
+                  {/* Optional S3 & Region Options Disclosure */}
                   <div className="ob-rule-y">
                     <InlineDisclosure
                       title="Optional S3 checks & region options"
                       subtitle="S3 is off by default ($0 AWS API fees); you do not need it for your first assessment"
-                      engineerBadge
                       isOpen={Boolean(openPanels["s3-optional"])}
                       onToggle={() => togglePanel("s3-optional")}
                     >
@@ -1757,7 +1783,7 @@ export default function SetupScreen({
           ref={securityRef}
           id="security-control"
           aria-labelledby="security-heading"
-          className="py-12 sm:py-16 ob-rule-top space-y-8"
+          className="py-8 sm:py-11 ob-rule-top space-y-6"
         >
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
             <div className="lg:col-span-7 space-y-1.5">
@@ -1839,7 +1865,7 @@ export default function SetupScreen({
           ref={scopeRef}
           id="assessment-scope"
           aria-labelledby="coverage-heading"
-          className="py-12 sm:py-16 ob-rule-top space-y-8"
+          className="py-8 sm:py-11 ob-rule-top space-y-6"
         >
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
             <div className="lg:col-span-8 space-y-1.5">
@@ -1939,10 +1965,7 @@ export default function SetupScreen({
 
           <details className="clarity-disclosure ob-rule-top pt-4">
             <summary className="text-sm sm:text-base font-semibold text-[var(--ob-ink)] hover:text-[var(--ob-secondary)] transition-colors">
-              <span className="flex flex-wrap items-center gap-2">
-                <span>Inspect detailed service matrix &amp; IAM permission groups</span>
-                <span className="ob-eng-tag">For engineers</span>
-              </span>
+              <span>Inspect detailed service matrix &amp; IAM permission groups</span>
             </summary>
 
             <div className="pt-5 space-y-6 text-sm">
@@ -1990,7 +2013,7 @@ export default function SetupScreen({
         {/* G. FAQ */}
         <section
           aria-labelledby="faq-heading"
-          className="py-12 sm:py-16 ob-rule-top space-y-6"
+          className="py-8 sm:py-11 ob-rule-top space-y-5"
         >
           <div className="space-y-1.5">
             <p className="ob-kicker">Questions &amp; answers</p>

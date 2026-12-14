@@ -30,7 +30,7 @@ export default function SampleFindingsTeaser({ onExploreDemo = null }) {
   return (
     <section
       aria-labelledby="sample-findings-heading"
-      className="py-10 sm:py-12 ob-rule-top space-y-6"
+      className="py-8 sm:py-10 ob-rule-top space-y-5"
     >
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
         <div className="lg:col-span-8 space-y-1.5">
