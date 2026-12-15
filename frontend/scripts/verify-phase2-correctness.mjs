@@ -990,6 +990,92 @@ for (const [label, mutator] of invalidSkippedCases) {
   assert.equal(legacyCov.permissionFailures.length, 0);
   assert.equal(legacyCov.regionalConnectivityFailures.length, 1);
   assert.equal(legacyCov.nonConnectivityFailures.length, 0);
+
+  // VPC-001 cross-service dependency classification (new reports + legacy v1.1.4 reports)
+  const rdsTimeoutAp6 = {
+    service: "RDS",
+    label: "RDS Databases",
+    region: "ap-southeast-6",
+    reason: 'Region ap-southeast-6: endpoint connectivity could not be established (Connect timeout on endpoint URL: "https://rds.ap-southeast-6.amazonaws.com/"; not a missing IAM permission)',
+    required_permission: null,
+  };
+  const newVpc001ConnFailure = {
+    service: "VPC",
+    label: "vpc-03f8ef3183cf868d1 (VPC-001)",
+    region: "ap-southeast-6",
+    reason: 'Could not verify public workloads in default VPC because RDS discovery failed in ap-southeast-6: Region ap-southeast-6: endpoint connectivity could not be established (Connect timeout on endpoint URL: "https://rds.ap-southeast-6.amazonaws.com/"; not a missing IAM permission)',
+    required_permission: null,
+  };
+  const newScenarioAGroup = groupCoverageFailures([rdsTimeoutAp6, newVpc001ConnFailure]);
+  assert.equal(newScenarioAGroup.regionalConnectivityFailures.length, 1);
+  assert.equal(newScenarioAGroup.regionalConnectivityFailures[0].region, "ap-southeast-6");
+  assert.deepEqual(newScenarioAGroup.regionalConnectivityFailures[0].services, ["RDS", "VPC"]);
+  assert.equal(newScenarioAGroup.regionalConnectivityFailures[0].collectorCount, 1);
+  assert.equal(newScenarioAGroup.regionalConnectivityFailures[0].blockedCheckCount, 1);
+  assert.equal(newScenarioAGroup.nonConnectivityFailures.length, 0);
+
+  // Legacy v1.1.4 real-account report: stale generic reason + required_permission="ec2:DescribeVpcs" alongside RDS timeout
+  const legacyV114Vpc001ConnFailure = {
+    service: "VPC",
+    label: "vpc-03f8ef3183cf868d1 (VPC-001)",
+    region: "ap-southeast-6",
+    reason: "Could not verify public workloads in default VPC because EC2 or RDS discovery failed in this region.",
+    required_permission: "ec2:DescribeVpcs",
+  };
+  const legacyScenarioAGroup = groupCoverageFailures([rdsTimeoutAp6, legacyV114Vpc001ConnFailure]);
+  assert.equal(legacyScenarioAGroup.regionalConnectivityFailures.length, 1);
+  assert.equal(legacyScenarioAGroup.regionalConnectivityFailures[0].region, "ap-southeast-6");
+  assert.deepEqual(legacyScenarioAGroup.regionalConnectivityFailures[0].services, ["RDS", "VPC"]);
+  assert.equal(legacyScenarioAGroup.regionalConnectivityFailures[0].collectorCount, 1);
+  assert.equal(legacyScenarioAGroup.regionalConnectivityFailures[0].blockedCheckCount, 1);
+  assert.equal(legacyScenarioAGroup.nonConnectivityFailures.length, 0);
+
+  // Genuine RDS AccessDenied (both new and legacy VPC-001) must retain rds:DescribeDBInstances and NEVER ec2:DescribeVpcs
+  const rdsDeniedUse1 = {
+    service: "RDS",
+    label: "RDS Databases",
+    region: "us-east-1",
+    reason: "An error occurred (AccessDenied) when calling DescribeDBInstances: User is not authorized",
+    required_permission: "rds:DescribeDBInstances",
+  };
+  const newVpc001RdsDenied = {
+    service: "VPC",
+    label: "vpc-0use1default001 (VPC-001)",
+    region: "us-east-1",
+    reason: "Could not verify public workloads in default VPC because RDS discovery failed in us-east-1: An error occurred (AccessDenied) when calling DescribeDBInstances: User is not authorized",
+    required_permission: "rds:DescribeDBInstances",
+  };
+  const legacyVpc001RdsDenied = {
+    service: "VPC",
+    label: "vpc-0use1default001 (VPC-001)",
+    region: "us-east-1",
+    reason: "Could not verify public workloads in default VPC because EC2 or RDS discovery failed in this region.",
+    required_permission: "ec2:DescribeVpcs",
+  };
+  const newScenarioCGroup = groupCoverageFailures([rdsDeniedUse1, newVpc001RdsDenied]);
+  assert.equal(newScenarioCGroup.regionalConnectivityFailures.length, 0);
+  assert.equal(newScenarioCGroup.nonConnectivityFailures.length, 2);
+  assert.equal(newScenarioCGroup.nonConnectivityFailures[1].category, "PERMISSION_DENIED");
+  assert.equal(newScenarioCGroup.nonConnectivityFailures[1].required_permission, "rds:DescribeDBInstances");
+
+  const legacyScenarioCGroup = groupCoverageFailures([rdsDeniedUse1, legacyVpc001RdsDenied]);
+  assert.equal(legacyScenarioCGroup.regionalConnectivityFailures.length, 0);
+  assert.equal(legacyScenarioCGroup.nonConnectivityFailures.length, 2);
+  assert.equal(legacyScenarioCGroup.nonConnectivityFailures[1].category, "PERMISSION_DENIED");
+  assert.equal(legacyScenarioCGroup.nonConnectivityFailures[1].required_permission, "rds:DescribeDBInstances");
+
+  // Scenario E mixed: ap-southeast-6 RDS connectivity timeout + us-east-1 genuine RDS AccessDenied
+  const mixedGroup = groupCoverageFailures([
+    rdsTimeoutAp6,
+    newVpc001ConnFailure,
+    rdsDeniedUse1,
+    newVpc001RdsDenied,
+  ]);
+  assert.equal(mixedGroup.regionalConnectivityFailures.length, 1);
+  assert.equal(mixedGroup.regionalConnectivityFailures[0].region, "ap-southeast-6");
+  assert.equal(mixedGroup.nonConnectivityFailures.length, 2);
+  assert.ok(mixedGroup.nonConnectivityFailures.every((f) => f.category === "PERMISSION_DENIED"));
+  assert.ok(mixedGroup.nonConnectivityFailures.every((f) => f.required_permission === "rds:DescribeDBInstances"));
 }
 
 console.log("All Phase 2 frontend rule catalog, coverage/scoring integrity, and absolute-URL checks passed.");

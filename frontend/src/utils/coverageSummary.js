@@ -19,6 +19,23 @@ const PERMISSION_DENIED_PATTERN =
   /(accessdenied|unauthorizedoperation|not authorized|explicit deny|authfailure)/i;
 const THROTTLING_PATTERN =
   /(throttl|requestlimitexceeded|toomanyrequests|serviceunavailable)/i;
+const VPC_DEPENDENCY_FAILURE_PATTERN =
+  /^Could not verify public workloads in default VPC because (?:EC2|RDS|EC2 or RDS|EC2 and RDS) discovery failed in /i;
+
+function isVpcDependencyFailure(failure) {
+  if (!isPlainObject(failure)) return false;
+  const reason = typeof failure.reason === "string" ? failure.reason : "";
+  const label = typeof failure.label === "string" ? failure.label : "";
+  return VPC_DEPENDENCY_FAILURE_PATTERN.test(reason) || (failure.service === "VPC" && /\(VPC-001\)/.test(label));
+}
+
+function isVpcUpstreamCollectorFailure(failure) {
+  if (!isPlainObject(failure)) return false;
+  return (
+    (failure.service === "EC2" && failure.label === "EC2 Instances") ||
+    (failure.service === "RDS" && failure.label === "RDS Databases")
+  );
+}
 
 /**
  * Classify a coverage failure reason so network/endpoint reachability failures are
@@ -44,40 +61,108 @@ export function classifyCoverageFailure(failure) {
  * and service-specific errors individually inspectable.
  */
 export function groupCoverageFailures(failures = []) {
+  const validFailures = (Array.isArray(failures) ? failures : []).filter(isPlainObject);
   const byRegion = new Map();
   const nonConnectivityFailures = [];
 
-  for (const failure of Array.isArray(failures) ? failures : []) {
-    if (!isPlainObject(failure)) continue;
-    const category = classifyCoverageFailure(failure);
-    if (category === "ENDPOINT_UNREACHABLE" && typeof failure.region === "string" && failure.region.trim() && failure.region !== "global") {
-      const region = failure.region.trim();
-      if (!byRegion.has(region)) {
-        const initialReason =
-          failure.reason || `Region ${region}: endpoint connectivity could not be established.`;
-        byRegion.set(region, {
-          region,
-          category,
-          reason: initialReason,
-          reasons: [initialReason],
-          services: [],
-          labels: [],
-          collectorCount: 0,
-        });
-      }
-      const grp = byRegion.get(region);
-      grp.collectorCount += 1;
-      if (typeof failure.reason === "string" && failure.reason.trim() && !grp.reasons.includes(failure.reason.trim())) {
-        grp.reasons.push(failure.reason.trim());
-      }
-      if (typeof failure.service === "string" && failure.service.trim() && !grp.services.includes(failure.service.trim())) {
-        grp.services.push(failure.service.trim());
-      }
-      if (typeof failure.label === "string" && failure.label.trim() && !grp.labels.includes(failure.label.trim())) {
-        grp.labels.push(failure.label.trim());
-      }
+  // Pre-index same-region EC2/RDS upstream collector failures so legacy reports
+  // (whose VPC-001 dependency failure omitted the upstream cause and recorded stale
+  // `required_permission: "ec2:DescribeVpcs"`) are classified accurately without
+  // fabricating EC2 VPC permission failures.
+  const vpcUpstreamByRegion = new Map();
+  for (const failure of validFailures) {
+    if (!isVpcUpstreamCollectorFailure(failure)) continue;
+    const reg = typeof failure.region === "string" ? failure.region.trim() : "";
+    if (!reg || reg === "global") continue;
+    if (!vpcUpstreamByRegion.has(reg)) vpcUpstreamByRegion.set(reg, []);
+    vpcUpstreamByRegion.get(reg).push({
+      failure,
+      category: classifyCoverageFailure(failure),
+    });
+  }
+
+  const addRegionalConnectivity = (region, failure, category, { isDerivedCheck = false } = {}) => {
+    if (!byRegion.has(region)) {
+      const initialReason =
+        failure.reason || `Region ${region}: endpoint connectivity could not be established.`;
+      byRegion.set(region, {
+        region,
+        category,
+        reason: initialReason,
+        reasons: [initialReason],
+        services: [],
+        labels: [],
+        collectorCount: 0,
+        blockedCheckCount: 0,
+      });
+    }
+    const grp = byRegion.get(region);
+    if (isDerivedCheck) {
+      grp.blockedCheckCount += 1;
     } else {
-      nonConnectivityFailures.push({ ...failure, category });
+      grp.collectorCount += 1;
+    }
+    if (typeof failure.reason === "string" && failure.reason.trim() && !grp.reasons.includes(failure.reason.trim())) {
+      grp.reasons.push(failure.reason.trim());
+    }
+    if (typeof failure.service === "string" && failure.service.trim() && !grp.services.includes(failure.service.trim())) {
+      grp.services.push(failure.service.trim());
+    }
+    if (typeof failure.label === "string" && failure.label.trim() && !grp.labels.includes(failure.label.trim())) {
+      grp.labels.push(failure.label.trim());
+    }
+  };
+
+  for (const failure of validFailures) {
+    let category = classifyCoverageFailure(failure);
+    let normalizedFailure = failure;
+    const region = typeof failure.region === "string" ? failure.region.trim() : "";
+    const vpcDepFailure = isVpcDependencyFailure(failure);
+
+    if (vpcDepFailure && region && region !== "global") {
+      const upstream = vpcUpstreamByRegion.get(region) || [];
+      if (category === "COLLECTION_ERROR" && upstream.length > 0) {
+        const deniedUpstream = upstream.filter((u) => u.category === "PERMISSION_DENIED");
+        const allConnectivity = upstream.every((u) => u.category === "ENDPOINT_UNREACHABLE");
+        if (deniedUpstream.length > 0) {
+          category = "PERMISSION_DENIED";
+          const actualPerms = [
+            ...new Set(
+              deniedUpstream
+                .map((u) => u.failure.required_permission)
+                .filter((p) => typeof p === "string" && p.trim())
+            ),
+          ];
+          normalizedFailure = {
+            ...failure,
+            required_permission: actualPerms.length > 0 ? actualPerms.join(", ") : null,
+          };
+        } else if (allConnectivity) {
+          category = "ENDPOINT_UNREACHABLE";
+          normalizedFailure = {
+            ...failure,
+            required_permission: null,
+          };
+        }
+      }
+
+      // Never display stale `ec2:DescribeVpcs` on a VPC-001 cross-service dependency failure
+      // (ec2:DescribeVpcs already succeeded in order to discover the default VPC).
+      if (
+        normalizedFailure.required_permission === "ec2:DescribeVpcs" &&
+        category !== "ENDPOINT_UNREACHABLE"
+      ) {
+        normalizedFailure = {
+          ...normalizedFailure,
+          required_permission: null,
+        };
+      }
+    }
+
+    if (category === "ENDPOINT_UNREACHABLE" && region && region !== "global") {
+      addRegionalConnectivity(region, normalizedFailure, category, { isDerivedCheck: vpcDepFailure });
+    } else {
+      nonConnectivityFailures.push({ ...normalizedFailure, category });
     }
   }
 
