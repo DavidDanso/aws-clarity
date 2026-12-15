@@ -14,7 +14,7 @@ function isPlainObject(value) {
 }
 
 const ENDPOINT_CONNECTIVITY_PATTERN =
-  /(endpoint connectivity could not be established|could not connect to the endpoint url|endpointconnectionerror|connecttimeouterror|readtimeouterror|regional endpoint .* unreachable|connect timed out|probe timed out|dns resolution (failed|timed out)|https proxy .* unreachable|connection refused|connection reset|network is unreachable|name or service not known|nodename nor servname)/i;
+  /(endpoint connectivity could not be established|could not connect to the endpoint url|connect timeout on endpoint url|read timeout on endpoint url|endpointconnectionerror|connecttimeouterror|readtimeouterror|regional endpoint .* unreachable|connect timed out|read timed out|probe timed out|dns resolution (failed|timed out)|https proxy .* unreachable|connection refused|connection reset|network is unreachable|name or service not known|nodename nor servname)/i;
 const PERMISSION_DENIED_PATTERN =
   /(accessdenied|unauthorizedoperation|not authorized|explicit deny|authfailure)/i;
 const THROTTLING_PATTERN =
@@ -26,14 +26,14 @@ const THROTTLING_PATTERN =
  */
 export function classifyCoverageFailure(failure) {
   const reason = typeof failure?.reason === "string" ? failure.reason : "";
-  if (ENDPOINT_CONNECTIVITY_PATTERN.test(reason)) {
-    return "ENDPOINT_UNREACHABLE";
-  }
   if (PERMISSION_DENIED_PATTERN.test(reason)) {
     return "PERMISSION_DENIED";
   }
   if (THROTTLING_PATTERN.test(reason)) {
     return "THROTTLING_OR_TRANSIENT";
+  }
+  if (ENDPOINT_CONNECTIVITY_PATTERN.test(reason)) {
+    return "ENDPOINT_UNREACHABLE";
   }
   return "COLLECTION_ERROR";
 }

@@ -50,6 +50,7 @@ from lambda_handler import (
     _collect_assessment_errors,
     _deduplicate_resources,
     _get_regional_scanners,
+    _is_connectivity_error_message,
     _scan_region_batch_local,
     _scanner_status_entry,
     discover_enabled_regions,
@@ -1418,24 +1419,42 @@ def run_local_scan(
                 except ScannerError as exc:
                     resources[key].extend(exc.resources)
                     state = "INCOMPLETE" if exc.resources else "FAILED"
-                    reason = redact_credential_strings(str(exc))
-                    scanner_statuses.append(_scanner_status_entry(key, region, state, len(exc.resources), reason))
+                    raw_msg = redact_credential_strings(str(exc))
+                    is_conn_err = _is_connectivity_error_message(raw_msg)
+                    reason = (
+                        f"Region {region}: endpoint connectivity could not be established ({raw_msg}; not a missing IAM permission)"
+                        if is_conn_err and "not a missing iam permission" not in raw_msg.lower()
+                        else raw_msg
+                    )
+                    entry = _scanner_status_entry(key, region, state, len(exc.resources), reason)
+                    if is_conn_err:
+                        entry["required_permission"] = None
+                    scanner_statuses.append(entry)
                     coverage_failures.append({
                         "service": meta["service"],
                         "label": meta["label"],
                         "region": region,
                         "reason": reason,
-                        "required_permission": meta["permission"],
+                        "required_permission": None if is_conn_err else meta["permission"],
                     })
                 except Exception as exc:
-                    reason = redact_credential_strings(str(exc))
-                    scanner_statuses.append(_scanner_status_entry(key, region, "FAILED", 0, reason))
+                    raw_msg = redact_credential_strings(str(exc))
+                    is_conn_err = _is_connectivity_error_message(raw_msg)
+                    reason = (
+                        f"Region {region}: endpoint connectivity could not be established ({raw_msg}; not a missing IAM permission)"
+                        if is_conn_err and "not a missing iam permission" not in raw_msg.lower()
+                        else raw_msg
+                    )
+                    entry = _scanner_status_entry(key, region, "FAILED", 0, reason)
+                    if is_conn_err:
+                        entry["required_permission"] = None
+                    scanner_statuses.append(entry)
                     coverage_failures.append({
                         "service": meta["service"],
                         "label": meta["label"],
                         "region": region,
                         "reason": reason,
-                        "required_permission": meta["permission"],
+                        "required_permission": None if is_conn_err else meta["permission"],
                     })
         except concurrent.futures.TimeoutError:
             pass
@@ -1628,9 +1647,19 @@ def run_local_scan(
             }
             continue
         svc_failures = [f for f in coverage_failures if f.get("service") == svc_name]
+        if not svc_failures:
+            perm_status = "PASSED"
+        elif all(
+            f.get("required_permission") is None
+            or _is_connectivity_error_message(f.get("reason"))
+            for f in svc_failures
+        ):
+            perm_status = "UNAVAILABLE"
+        else:
+            perm_status = "MISSING"
         permission_checks[svc_name] = {
             "service": svc_name,
-            "status": "MISSING" if svc_failures else "PASSED",
+            "status": perm_status,
             "required_permission": spec["action"],
             "capability": spec["capability"],
             **({"message": svc_failures[0]["reason"]} if svc_failures else {}),
