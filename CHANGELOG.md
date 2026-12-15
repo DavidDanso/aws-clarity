@@ -3,6 +3,17 @@
 All notable changes to AWS Clarity are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.1.4] — 2026-12-15
+
+### Botocore Endpoint Timeout Classification & Coverage Accuracy
+- Updated backend connectivity error classification (`backend/lambda_handler.py`, `backend/local_engine.py`) to recognize Botocore's `Connect timeout on endpoint URL` and `Read timeout on endpoint URL` (plus `read timed out`) case-insensitively across both `ScannerError` and generic exception paths, distinguishing endpoint connectivity failures from IAM authorization denials.
+- Set `required_permission` to `null` (`None`) for recognized connectivity failures and updated service `permission_checks` derivation so services whose permissions cannot be verified due exclusively to endpoint connectivity report `UNAVAILABLE` instead of `MISSING` (while preserving `INCOMPLETE` scan status and withheld health scores).
+- Updated frontend coverage classification and modal rendering (`frontend/src/utils/coverageSummary.js`, `frontend/src/components/CoverageModal.jsx`) so `Connect timeout on endpoint URL` and `Read timeout on endpoint URL` classify as `ENDPOINT_UNREACHABLE`, group under **Regional Connectivity Issues** (`Network / Timeout · Not an IAM Error`), and never display misleading `Required IAM action(s)` labels—including when importing existing `v1.1.3` reports that recorded static permission metadata.
+- Preserved genuine IAM authorization (`AccessDenied`, `UnauthorizedOperation`, explicit deny, `AuthFailure`) and AWS API throttling (`ThrottlingException`, `RequestLimitExceeded`, `TooManyRequestsException`) classifications without changing IAM permissions (28 default + 6 optional S3), collectors, the 43 deterministic rules, or the `aws-clarity-report/v1` schema.
+- *(Note: This release improves how AWS Clarity detects and reports endpoint timeouts; it does not alter underlying AWS regional network connectivity.)*
+
+---
+
 ## [1.1.3] — 2026-12-14
 
 ### Scanner Regional Connectivity & Doctor Diagnostics
