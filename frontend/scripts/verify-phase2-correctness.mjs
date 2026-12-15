@@ -901,6 +901,95 @@ for (const [label, mutator] of invalidSkippedCases) {
   assert.equal(multiEndpointGroup.regionalConnectivityFailures[0].reasons.length, 2);
   assert.deepEqual(multiEndpointGroup.regionalConnectivityFailures[0].services, ["EC2", "RDS"]);
   assert.equal(multiEndpointGroup.nonConnectivityFailures.length, 0);
+
+  // Botocore exact timeout wording (including legacy v1.1.3 reports that still carried static required_permission)
+  const legacyV113ConnectTimeout = {
+    service: "VPC",
+    label: "Internet Gateways",
+    region: "me-central-1",
+    reason: 'Connect timeout on endpoint URL: "https://ec2.me-central-1.amazonaws.com/"',
+    required_permission: "ec2:DescribeInternetGateways",
+  };
+  const readTimeoutErr = {
+    service: "RDS",
+    label: "RDS Databases",
+    region: "me-central-1",
+    reason: 'Read timeout on endpoint URL: "https://rds.me-central-1.amazonaws.com/"',
+    required_permission: "rds:DescribeDBInstances",
+  };
+  assert.equal(classifyCoverageFailure(legacyV113ConnectTimeout), "ENDPOINT_UNREACHABLE");
+  assert.equal(classifyCoverageFailure(readTimeoutErr), "ENDPOINT_UNREACHABLE");
+
+  // Genuine IAM denials and throttling must remain cleanly separated from ENDPOINT_UNREACHABLE
+  const genuineAccessDenied = {
+    service: "VPC",
+    label: "Internet Gateways",
+    region: "us-east-1",
+    reason: "An error occurred (AccessDenied) when calling DescribeInternetGateways",
+    required_permission: "ec2:DescribeInternetGateways",
+  };
+  const genuineUnauthorizedOp = {
+    service: "VPC",
+    label: "Internet Gateways",
+    region: "us-east-1",
+    reason: "An error occurred (UnauthorizedOperation) when calling DescribeInternetGateways: You are not authorized",
+    required_permission: "ec2:DescribeInternetGateways",
+  };
+  const throttlingErr = {
+    service: "EC2",
+    label: "EC2 Instances",
+    region: "us-east-1",
+    reason: "An error occurred (RequestLimitExceeded) when calling DescribeInstances",
+    required_permission: "ec2:DescribeInstances",
+  };
+  assert.equal(classifyCoverageFailure(genuineAccessDenied), "PERMISSION_DENIED");
+  assert.equal(classifyCoverageFailure(genuineUnauthorizedOp), "PERMISSION_DENIED");
+  assert.equal(classifyCoverageFailure(throttlingErr), "THROTTLING_OR_TRANSIENT");
+
+  // Legacy v1.1.3 me-central-1 failure groups under regionalConnectivityFailures with 0 permission failures
+  const meCentralGroup = groupCoverageFailures([legacyV113ConnectTimeout, genuineAccessDenied, throttlingErr]);
+  assert.equal(meCentralGroup.regionalConnectivityFailures.length, 1);
+  assert.equal(meCentralGroup.regionalConnectivityFailures[0].region, "me-central-1");
+  assert.deepEqual(meCentralGroup.regionalConnectivityFailures[0].services, ["VPC"]);
+  assert.deepEqual(meCentralGroup.regionalConnectivityFailures[0].labels, ["Internet Gateways"]);
+  assert.equal(meCentralGroup.regionalConnectivityFailures[0].collectorCount, 1);
+  assert.equal(meCentralGroup.nonConnectivityFailures.length, 2);
+  assert.equal(meCentralGroup.nonConnectivityFailures[0].category, "PERMISSION_DENIED");
+  assert.equal(meCentralGroup.nonConnectivityFailures[0].required_permission, "ec2:DescribeInternetGateways");
+  assert.equal(meCentralGroup.nonConnectivityFailures[1].category, "THROTTLING_OR_TRANSIENT");
+
+  // Verify summarizeCoverage keeps legacy v1.1.3 me-central-1 report INCOMPLETE, score withheld, 0 permission failures
+  const legacyV113Report = {
+    schema_version: "aws-clarity-report/v1",
+    scanner_version: "1.1.3",
+    status: "INCOMPLETE",
+    partial: true,
+    coverage: {
+      status: "INCOMPLETE",
+      is_partial: true,
+      regions_scanned: ["us-east-1", "me-central-1"],
+      regions_succeeded: ["us-east-1"],
+      regions_failed: ["me-central-1"],
+      services_skipped_optional: ["S3"],
+      service_summary: SERVICE_COVERAGE_MATRIX.map((m) => ({
+        service: m.service,
+        status: m.service === "S3" ? "SKIPPED_OPTIONAL" : m.service === "VPC" ? "INCOMPLETE" : "COMPLETE",
+        resource_count: 0,
+        failure_count: m.service === "VPC" ? 1 : 0,
+      })),
+      scanner_statuses: [
+        { service: "VPC", region: "me-central-1", status: "FAILED", count: 0, reason: legacyV113ConnectTimeout.reason },
+      ],
+      failures: [legacyV113ConnectTimeout],
+    },
+  };
+  const legacyCov = summarizeCoverage(legacyV113Report, [], []);
+  const legacyScore = computeScore([], legacyCov.isIncomplete, []);
+  assert.equal(legacyCov.isIncomplete, true);
+  assert.equal(legacyScore.isAvailable, false);
+  assert.equal(legacyCov.permissionFailures.length, 0);
+  assert.equal(legacyCov.regionalConnectivityFailures.length, 1);
+  assert.equal(legacyCov.nonConnectivityFailures.length, 0);
 }
 
 console.log("All Phase 2 frontend rule catalog, coverage/scoring integrity, and absolute-URL checks passed.");

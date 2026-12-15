@@ -175,7 +175,9 @@ export default function CoverageModal({
                       </span>
                     </div>
                     <p className="text-orange-200/80 break-words">{f.reason}</p>
-                    {f.required_permission && f.category !== "THROTTLING_OR_TRANSIENT" && (
+                    {f.required_permission &&
+                      f.category !== "THROTTLING_OR_TRANSIENT" &&
+                      f.category !== "ENDPOINT_UNREACHABLE" && (
                       <p className="text-[10px] font-mono text-slate-400 break-all">
                         Required IAM action(s): {f.required_permission}
                       </p>

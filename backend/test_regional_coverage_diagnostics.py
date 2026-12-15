@@ -605,6 +605,154 @@ class TestServiceAwareRegionalFallback(unittest.TestCase):
         self.assertIn("logs.me-south-1.amazonaws.com", cw_logs_f["reason"])
 
 
+class TestBotocoreEndpointTimeoutClassification(unittest.TestCase):
+    """Regression coverage for Botocore endpoint timeout wording (e.g., me-central-1 Internet Gateways)."""
+
+    def test_connectivity_classifier_recognizes_botocore_timeouts_and_excludes_iam_and_throttling(self):
+        positive_cases = [
+            'Connect timeout on endpoint URL: "https://ec2.me-central-1.amazonaws.com/"',
+            'CONNECT TIMEOUT ON ENDPOINT URL: "https://ec2.me-central-1.amazonaws.com/"',
+            'Read timeout on endpoint URL: "https://rds.me-central-1.amazonaws.com/"',
+            'READ TIMEOUT ON ENDPOINT URL: "https://ec2.me-central-1.amazonaws.com/"',
+            "connect timed out",
+            "read timed out",
+            "ConnectTimeoutError on endpoint",
+            "EndpointConnectionError: Could not connect to the endpoint URL",
+        ]
+        for msg in positive_cases:
+            self.assertTrue(
+                lambda_handler._is_connectivity_error_message(msg),
+                f"Expected connectivity classification for: {msg}",
+            )
+
+        negative_cases = [
+            "An error occurred (AccessDenied) when calling DescribeInternetGateways",
+            "An error occurred (UnauthorizedOperation) when calling DescribeInternetGateways: You are not authorized",
+            "User is not authorized to perform: ec2:DescribeInternetGateways with an explicit deny",
+            "An error occurred (AuthFailure) when calling DescribeRegions",
+            "An error occurred (ThrottlingException) when calling DescribeInternetGateways: Rate exceeded",
+            "An error occurred (RequestLimitExceeded) when calling DescribeInternetGateways",
+            "An error occurred (TooManyRequestsException) when calling ListFunctions",
+            # Even if a denial/throttling message mentions a connectivity word, never misclassify as network timeout
+            "AccessDenied: explicit deny on unreachable endpoint policy",
+            "ThrottlingException: endpoint connect timed out due to rate limit",
+        ]
+        for msg in negative_cases:
+            self.assertFalse(
+                lambda_handler._is_connectivity_error_message(msg),
+                f"Must NOT classify IAM/throttling error as connectivity: {msg}",
+            )
+
+    def test_me_central_1_connect_timeout_on_endpoint_url_is_not_missing_iam_and_keeps_scan_incomplete(self):
+        """Exact observed v1.1.3 bug: VPC Internet Gateways Botocore connect timeout in me-central-1."""
+        fake_session = MagicMock(spec=local_engine.boto3.Session)
+        fake_sts = MagicMock()
+        fake_sts.get_caller_identity.return_value = {
+            "Account": "123456789012",
+            "Arn": "arn:aws:iam::123456789012:user/tester",
+        }
+        fake_session.client.return_value = fake_sts
+
+        exact_err = 'Connect timeout on endpoint URL: "https://ec2.me-central-1.amazonaws.com/"'
+
+        def igw_timeout(_session, reg):
+            if reg == "me-central-1":
+                raise lambda_handler.ScannerError(exact_err)
+            return []
+
+        with ExitStack() as stack:
+            stack.enter_context(
+                patch(
+                    "local_engine.verify_identity",
+                    return_value={"account_id": "123456789012", "caller_arn": "arn:aws:iam::123456789012:user/tester"},
+                )
+            )
+            stack.enter_context(
+                patch(
+                    "local_engine.discover_enabled_regions",
+                    return_value=(["us-east-1", "me-central-1"], {"mode": "auto_discovered", "status": "COMPLETE", "count": 2}),
+                )
+            )
+            stack.enter_context(patch("lambda_handler._probe_region_endpoint", return_value=(True, None)))
+            stack.enter_context(patch("lambda_handler._probe_service_endpoint", return_value=(True, None)))
+            for mod_name, fn_name in TestServiceAwareRegionalFallback.ALL_REGIONAL_PATCHES:
+                mod = getattr(lambda_handler, mod_name)
+                if mod_name == "internet_gateways":
+                    stack.enter_context(patch.object(mod, fn_name, side_effect=igw_timeout))
+                else:
+                    stack.enter_context(patch.object(mod, fn_name, return_value=[]))
+            stack.enter_context(patch.object(local_engine.iam, "scan_roles", return_value=[]))
+            stack.enter_context(patch.object(local_engine.iam, "scan_users", return_value=[]))
+
+            report = local_engine.run_local_scan(
+                fake_session,
+                regions="all",
+                include_s3_checks=False,
+            )
+
+        self.assertEqual(report["status"], "INCOMPLETE")
+        self.assertEqual(report["coverage"]["status"], "INCOMPLETE")
+        self.assertTrue(report["coverage"]["is_partial"])
+        self.assertFalse(report["summary"]["health_score_available"], "Health score must remain withheld")
+        self.assertIn("me-central-1", report["coverage"]["regions_failed"])
+
+        failures = report["coverage"]["failures"]
+        self.assertEqual(len(failures), 1)
+        f = failures[0]
+        self.assertEqual(f["region"], "me-central-1")
+        self.assertEqual(f["service"], "VPC")
+        self.assertEqual(f["label"], "Internet Gateways")
+        self.assertIsNone(f["required_permission"], "Network timeout must never carry required_permission")
+        self.assertIn("Connect timeout on endpoint URL", f["reason"])
+        self.assertIn("not a missing IAM permission", f["reason"])
+
+        # Must NOT be marked as MISSING IAM permission
+        self.assertEqual(report["permission_checks"]["VPC"]["status"], "UNAVAILABLE")
+        self.assertNotEqual(report["permission_checks"]["VPC"]["status"], "MISSING")
+        self.assertEqual(report["permission_checks"]["S3"]["status"], "SKIPPED_OPTIONAL")
+
+    def test_generic_exception_read_timeout_and_genuine_access_denied_remain_distinct(self):
+        """Generic Exception path classifies Read timeout on endpoint URL as connectivity, while AccessDenied stays IAM."""
+        fake_session = MagicMock()
+        fake_session.client.return_value = MagicMock()
+
+        def rds_read_timeout(_session, _region):
+            raise RuntimeError('Read timeout on endpoint URL: "https://rds.me-central-1.amazonaws.com/"')
+
+        def igw_access_denied(_session, _region):
+            raise lambda_handler.ScannerError(
+                "An error occurred (UnauthorizedOperation) when calling DescribeInternetGateways: You are not authorized"
+            )
+
+        with ExitStack() as stack:
+            stack.enter_context(patch("lambda_handler._probe_region_endpoint", return_value=(True, None)))
+            stack.enter_context(patch("lambda_handler._probe_service_endpoint", return_value=(True, None)))
+            for mod_name, fn_name in TestServiceAwareRegionalFallback.ALL_REGIONAL_PATCHES:
+                mod = getattr(lambda_handler, mod_name)
+                if mod_name == "rds":
+                    stack.enter_context(patch.object(mod, fn_name, side_effect=rds_read_timeout))
+                elif mod_name == "internet_gateways":
+                    stack.enter_context(patch.object(mod, fn_name, side_effect=igw_access_denied))
+                else:
+                    stack.enter_context(patch.object(mod, fn_name, return_value=[]))
+
+            _res, _statuses, failures = lambda_handler._scan_region_batch_local(
+                fake_session, ["me-central-1"], is_real_boto_session=True, deadline_s=10.0, probe_timeout_s=0.5, max_workers_cap=24
+            )
+
+        self.assertEqual(len(failures), 2)
+        rds_f = next(f for f in failures if f["service"] == "RDS")
+        vpc_f = next(f for f in failures if f["service"] == "VPC")
+
+        self.assertIsNone(rds_f["required_permission"])
+        self.assertIn("Read timeout on endpoint URL", rds_f["reason"])
+        self.assertIn("not a missing IAM permission", rds_f["reason"])
+
+        self.assertEqual(vpc_f["required_permission"], "ec2:DescribeInternetGateways")
+        self.assertIn("UnauthorizedOperation", vpc_f["reason"])
+        self.assertNotIn("not a missing IAM permission", vpc_f["reason"])
+
+
 class TestDoctorScopeExplanation(unittest.TestCase):
     def test_doctor_output_distinguishes_probe_region_from_full_enabled_regions(self):
         """Scenario 14: Doctor CLI output explicitly explains single probe region vs all enabled regions."""

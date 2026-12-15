@@ -581,10 +581,13 @@ COLLECTOR_ENDPOINT_PREFIX: dict[str, str] = {
 _CONNECTIVITY_ERROR_PATTERNS = (
     "endpoint connectivity could not be established",
     "could not connect to the endpoint url",
+    "connect timeout on endpoint url",
+    "read timeout on endpoint url",
     "endpointconnectionerror",
     "connecttimeouterror",
     "readtimeouterror",
     "connect timed out",
+    "read timed out",
     "probe timed out",
     "dns resolution failed",
     "dns resolution timed out",
@@ -599,7 +602,19 @@ _CONNECTIVITY_ERROR_PATTERNS = (
 
 def _is_connectivity_error_message(message: str | None) -> bool:
     low = (message or "").lower()
-    if any(tok in low for tok in ("accessdenied", "unauthorizedoperation", "not authorized", "explicit deny")):
+    if any(
+        tok in low
+        for tok in (
+            "accessdenied",
+            "unauthorizedoperation",
+            "not authorized",
+            "explicit deny",
+            "authfailure",
+            "throttl",
+            "requestlimitexceeded",
+            "toomanyrequests",
+        )
+    ):
         return False
     return any(pat in low for pat in _CONNECTIVITY_ERROR_PATTERNS)
 
@@ -1204,9 +1219,19 @@ def run_scan(
     permission_checks = {}
     for svc_name, spec in CORE_PERMISSIONS.items():
         svc_failures = [f for f in coverage_failures if f.get("service") == svc_name]
+        if not svc_failures:
+            perm_status = "PASSED"
+        elif all(
+            f.get("required_permission") is None
+            or _is_connectivity_error_message(f.get("reason"))
+            for f in svc_failures
+        ):
+            perm_status = "UNAVAILABLE"
+        else:
+            perm_status = "MISSING"
         permission_checks[svc_name] = {
             "service": svc_name,
-            "status": "MISSING" if svc_failures else "PASSED",
+            "status": perm_status,
             "required_permission": spec["action"],
             "capability": spec["capability"],
             **({"message": svc_failures[0]["reason"]} if svc_failures else {}),
