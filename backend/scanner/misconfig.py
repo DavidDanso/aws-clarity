@@ -886,6 +886,47 @@ def _parse_datetime(value) -> datetime.datetime | None:
         return None
 
 
+def _format_vpc_dependency_error(vpc_region: str, dep_statuses: list[dict]) -> str:
+    """Build an accurate VPC-001 CHECK_FAILED reason preserving failing EC2/RDS dependency causes."""
+    dep_order = [("ec2_instances", "EC2"), ("rds_instances", "RDS")]
+    by_key: dict[str, list[dict]] = {}
+    for entry in dep_statuses:
+        key = entry.get("key")
+        if key:
+            by_key.setdefault(key, []).append(entry)
+
+    failed_services: list[str] = []
+    reason_parts: list[str] = []
+    seen_reasons: set[str] = set()
+    multi_service = sum(1 for key, _ in dep_order if key in by_key) > 1
+
+    for key, svc_label in dep_order:
+        entries = by_key.get(key)
+        if not entries:
+            continue
+        failed_services.append(svc_label)
+        for entry in entries:
+            raw_reason = str(entry.get("reason") or "").strip()
+            if not raw_reason:
+                continue
+            formatted = f"{svc_label}: {raw_reason}" if multi_service else raw_reason
+            if formatted not in seen_reasons:
+                seen_reasons.add(formatted)
+                reason_parts.append(formatted)
+
+    dep_label = " and ".join(failed_services) if failed_services else "EC2 or RDS"
+    region_label = vpc_region or "this region"
+    if reason_parts:
+        return (
+            f"Could not verify public workloads in default VPC because {dep_label} discovery failed "
+            f"in {region_label}: {'; '.join(reason_parts)}"
+        )
+    return (
+        f"Could not verify public workloads in default VPC because {dep_label} discovery failed "
+        f"in {region_label}."
+    )
+
+
 def evaluate(
     session,
     resources: dict,
@@ -955,11 +996,12 @@ def evaluate(
         for s in (scanner_statuses or [])
         if s.get("key") == "ebs_volumes" and s.get("status") != "COMPLETED"
     }
-    failed_vpc_dep_regions = {
-        s.get("region")
-        for s in (scanner_statuses or [])
-        if s.get("key") in ("ec2_instances", "rds_instances") and s.get("status") != "COMPLETED"
-    }
+    failed_vpc_deps_by_region: dict[str, list[dict]] = {}
+    for s in (scanner_statuses or []):
+        if s.get("key") in ("ec2_instances", "rds_instances") and s.get("status") != "COMPLETED":
+            dep_region = s.get("region")
+            if dep_region:
+                failed_vpc_deps_by_region.setdefault(dep_region, []).append(s)
     active_volume_ids = {v["id"] for v in resources.get("ebs_volumes", [])}
 
     # Track public-facing workloads inside VPCs so default VPCs are ONLY flagged when actively exposed
@@ -1255,9 +1297,9 @@ def evaluate(
                         verify="Re-scan in AWS Clarity once public workloads are moved out of the default VPC and confirm VPC-001 passes.",
                         resource=r,
                     ))
-                elif raw.get("is_default") is True and vpc_region in failed_vpc_dep_regions:
-                    rule_errors["VPC-001"] = (
-                        "Could not verify public workloads in default VPC because EC2 or RDS discovery failed in this region."
+                elif raw.get("is_default") is True and vpc_region in failed_vpc_deps_by_region:
+                    rule_errors["VPC-001"] = _format_vpc_dependency_error(
+                        vpc_region, failed_vpc_deps_by_region[vpc_region]
                     )
 
             elif r_type == "internet_gateways":

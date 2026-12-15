@@ -49,8 +49,10 @@ from lambda_handler import (
     SCANNER_METADATA,
     _collect_assessment_errors,
     _deduplicate_resources,
+    _derive_service_permission_checks,
     _get_regional_scanners,
     _is_connectivity_error_message,
+    _resolve_check_failure_permission,
     _scan_region_batch_local,
     _scanner_status_entry,
     discover_enabled_regions,
@@ -1523,17 +1525,24 @@ def run_local_scan(
     ]
 
     for r in all_resources:
+        resource_key = next((k for k, v in resources.items() if isinstance(v, list) and r in v), "")
         for chk in (r.get("assessment") or {}).get("checks", []):
             if chk.get("status") == "CHECK_FAILED":
+                chk_reason = chk.get("reason", "Check could not complete")
+                chk_region = r.get("region", "global")
                 coverage_failures.append({
                     "service": r.get("service", ""),
                     "label": f"{r.get('name')} ({chk.get('rule_id')})",
-                    "region": r.get("region", "global"),
-                    "reason": chk.get("reason", "Check could not complete"),
-                    "required_permission": SCANNER_METADATA.get(
-                        next((k for k, v in resources.items() if r in v), ""),
-                        {},
-                    ).get("permission", ""),
+                    "region": chk_region,
+                    "reason": chk_reason,
+                    "required_permission": _resolve_check_failure_permission(
+                        chk.get("rule_id"),
+                        resource_key,
+                        chk_region,
+                        chk_reason,
+                        scanner_statuses=scanner_statuses,
+                        coverage_failures=coverage_failures,
+                    ),
                 })
 
     ct_statuses = [s for s in scanner_statuses if s["key"] == "cloudtrail_trails"]
@@ -1635,35 +1644,11 @@ def run_local_scan(
             "resource_types": svc_entry["resource_types"],
         })
 
-    permission_checks = {}
-    for svc_name, spec in CORE_PERMISSIONS.items():
-        if svc_name == "S3" and not include_s3_checks:
-            permission_checks[svc_name] = {
-                "service": svc_name,
-                "status": "SKIPPED_OPTIONAL",
-                "required_permission": spec["action"],
-                "capability": spec["capability"],
-                "message": "Optional S3 checks skipped by default (--include-s3-checks to opt in).",
-            }
-            continue
-        svc_failures = [f for f in coverage_failures if f.get("service") == svc_name]
-        if not svc_failures:
-            perm_status = "PASSED"
-        elif all(
-            f.get("required_permission") is None
-            or _is_connectivity_error_message(f.get("reason"))
-            for f in svc_failures
-        ):
-            perm_status = "UNAVAILABLE"
-        else:
-            perm_status = "MISSING"
-        permission_checks[svc_name] = {
-            "service": svc_name,
-            "status": perm_status,
-            "required_permission": spec["action"],
-            "capability": spec["capability"],
-            **({"message": svc_failures[0]["reason"]} if svc_failures else {}),
-        }
+    permission_checks = _derive_service_permission_checks(
+        coverage_failures,
+        core_permissions=CORE_PERMISSIONS,
+        include_s3_checks=include_s3_checks,
+    )
 
     failed_region_set = {
         s["region"]
