@@ -78,7 +78,7 @@ python3 -m venv ~/.aws-clarity
 # (If `pipx` is installed: `pipx install ./aws_clarity-1.1.5-py3-none-any.whl` and `aws-clarity version`)
 #
 # Option B (source checkout — builds from Git instead of the checksummed v1.1.5 wheel):
-git clone https://github.com/DavidDanso/aws-clarity.git
+git clone --depth 1 https://github.com/DavidDanso/aws-clarity.git
 cd aws-clarity
 python3 -m venv ~/.aws-clarity
 ~/.aws-clarity/bin/pip install .

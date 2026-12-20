@@ -634,6 +634,17 @@ class TestF17CloudWatchCostFootnote(unittest.TestCase):
         self.assertIn("https://aws.amazon.com/cloudwatch/pricing/", doc)
 
 
+class TestF14ReadmeShallowClone(unittest.TestCase):
+    """F-14: README Option B should recommend `git clone --depth 1` to avoid historical binary bloat."""
+
+    def test_readme_option_b_recommends_shallow_clone(self):
+        repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+        with open(os.path.join(repo_root, "README.md"), encoding="utf-8") as fh:
+            readme = fh.read()
+        self.assertIn("git clone --depth 1 https://github.com/DavidDanso/aws-clarity.git", readme)
+
+
+
 
 
 
