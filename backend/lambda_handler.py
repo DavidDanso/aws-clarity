@@ -640,7 +640,10 @@ for _meta in SCANNER_METADATA.values():
     _svc = _meta.get("service")
     _perm = _meta.get("permission")
     if _svc and _perm:
-        _SERVICE_OWN_PERMISSIONS.setdefault(_svc, set()).add(_perm)
+        for _tok in str(_perm).split(","):
+            _cleaned = _tok.strip()
+            if _cleaned:
+                _SERVICE_OWN_PERMISSIONS.setdefault(_svc, set()).add(_cleaned)
 
 
 def _resolve_check_failure_permission(
