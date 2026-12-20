@@ -600,16 +600,27 @@ _CONNECTIVITY_ERROR_PATTERNS = (
 )
 
 
+_AUTHORIZATION_DENIAL_PATTERNS = (
+    "accessdenied",
+    "access denied",
+    "unauthorizedoperation",
+    "unauthorizedexception",
+    "not authorized",
+    "explicit deny",
+    "authfailure",
+)
+
+
+def _is_authorization_denial_message(message: str | None) -> bool:
+    low = (message or "").lower()
+    return any(pat in low for pat in _AUTHORIZATION_DENIAL_PATTERNS)
+
+
 def _is_connectivity_error_message(message: str | None) -> bool:
     low = (message or "").lower()
-    if any(
+    if _is_authorization_denial_message(low) or any(
         tok in low
         for tok in (
-            "accessdenied",
-            "unauthorizedoperation",
-            "not authorized",
-            "explicit deny",
-            "authfailure",
             "throttl",
             "requestlimitexceeded",
             "toomanyrequests",
@@ -644,9 +655,10 @@ def _resolve_check_failure_permission(
 
     - For VPC-001 (default VPC cross-service check depending on EC2 & RDS discovery in the
       same region), never attribute failures to `ec2:DescribeVpcs` (which already succeeded).
-      Return `None` when the blocking upstream dependency failed due to connectivity, or the
-      actual failing upstream dependency permission (`ec2:DescribeInstances` and/or
-      `rds:DescribeDBInstances`) when caused by a genuine non-connectivity failure.
+      Only propagate an upstream dependency's IAM action (`ec2:DescribeInstances` and/or
+      `rds:DescribeDBInstances`) when the underlying failure explicitly indicates an
+      authorization or permission denial. Return `None` for connectivity, throttling,
+      scanner time-budget, or other non-authorization failures.
     - For any other check, return `None` if the failure reason is a recognized connectivity
       error; otherwise return the collector's configured permission.
     """
@@ -654,7 +666,6 @@ def _resolve_check_failure_permission(
         statuses = scanner_statuses or []
         failures = coverage_failures or []
         perms: list[str] = []
-        matched_any_dep = False
 
         for dep_key, dep_svc, dep_label, dep_perm in _VPC_DEPENDENCY_PERMISSIONS:
             dep_statuses = [
@@ -673,35 +684,26 @@ def _resolve_check_failure_permission(
             ]
             if not dep_statuses and not dep_failures:
                 continue
-            matched_any_dep = True
 
-            # Determine whether this upstream dependency failed solely due to connectivity.
-            dep_reasons = [
-                str(item.get("reason") or "")
-                for item in (*dep_statuses, *dep_failures)
-                if item.get("reason")
-            ]
-            dep_has_non_conn_failure = False
+            # Only propagate the upstream dependency's IAM action when the underlying
+            # failure explicitly indicates an authorization or permission denial.
             if dep_failures:
-                dep_has_non_conn_failure = any(
+                dep_has_auth_denial = any(
                     f.get("required_permission") is not None
-                    and not _is_connectivity_error_message(f.get("reason"))
+                    and _is_authorization_denial_message(f.get("reason"))
                     for f in dep_failures
                 )
-            elif dep_reasons:
-                dep_has_non_conn_failure = any(
-                    not _is_connectivity_error_message(msg) for msg in dep_reasons
-                )
             else:
-                dep_has_non_conn_failure = True
+                dep_has_auth_denial = any(
+                    s.get("required_permission", dep_perm) is not None
+                    and _is_authorization_denial_message(s.get("reason"))
+                    for s in dep_statuses
+                )
 
-            if dep_has_non_conn_failure and dep_perm not in perms:
+            if dep_has_auth_denial and dep_perm not in perms:
                 perms.append(dep_perm)
 
-        if matched_any_dep:
-            return ", ".join(perms) if perms else None
-        # No upstream status records available: never fabricate ec2:DescribeVpcs for VPC-001
-        return None
+        return ", ".join(perms) if perms else None
 
     if _is_connectivity_error_message(reason):
         return None

@@ -16,7 +16,7 @@ function isPlainObject(value) {
 const ENDPOINT_CONNECTIVITY_PATTERN =
   /(endpoint connectivity could not be established|could not connect to the endpoint url|connect timeout on endpoint url|read timeout on endpoint url|endpointconnectionerror|connecttimeouterror|readtimeouterror|regional endpoint .* unreachable|connect timed out|read timed out|probe timed out|dns resolution (failed|timed out)|https proxy .* unreachable|connection refused|connection reset|network is unreachable|name or service not known|nodename nor servname)/i;
 const PERMISSION_DENIED_PATTERN =
-  /(accessdenied|unauthorizedoperation|not authorized|explicit deny|authfailure)/i;
+  /(accessdenied|access denied|unauthorizedoperation|unauthorizedexception|not authorized|explicit deny|authfailure)/i;
 const THROTTLING_PATTERN =
   /(throttl|requestlimitexceeded|toomanyrequests|serviceunavailable)/i;
 const VPC_DEPENDENCY_FAILURE_PATTERN =

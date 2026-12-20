@@ -1064,7 +1064,7 @@ for (const [label, mutator] of invalidSkippedCases) {
   assert.equal(legacyScenarioCGroup.nonConnectivityFailures[1].category, "PERMISSION_DENIED");
   assert.equal(legacyScenarioCGroup.nonConnectivityFailures[1].required_permission, "rds:DescribeDBInstances");
 
-  // Scenario E mixed: ap-southeast-6 RDS connectivity timeout + us-east-1 genuine RDS AccessDenied
+  // Scenario F mixed: ap-southeast-6 RDS connectivity timeout + us-east-1 genuine RDS AccessDenied
   const mixedGroup = groupCoverageFailures([
     rdsTimeoutAp6,
     newVpc001ConnFailure,
@@ -1076,6 +1076,47 @@ for (const [label, mutator] of invalidSkippedCases) {
   assert.equal(mixedGroup.nonConnectivityFailures.length, 2);
   assert.ok(mixedGroup.nonConnectivityFailures.every((f) => f.category === "PERMISSION_DENIED"));
   assert.ok(mixedGroup.nonConnectivityFailures.every((f) => f.required_permission === "rds:DescribeDBInstances"));
+
+  // Scenarios D & E: Scanner time-budget and throttling failures must NOT invent IAM permissions on VPC-001
+  const rdsBudgetAp6 = {
+    service: "RDS",
+    label: "RDS Databases",
+    region: "ap-southeast-6",
+    reason: "Collector exceeded scan time budget",
+    required_permission: "rds:DescribeDBInstances",
+  };
+  const vpc001BudgetAp6 = {
+    service: "VPC",
+    label: "vpc-0ap6budget0001 (VPC-001)",
+    region: "ap-southeast-6",
+    reason: "Could not verify public workloads in default VPC because RDS discovery failed in ap-southeast-6: Collector exceeded scan time budget",
+    required_permission: null,
+  };
+  const budgetGroup = groupCoverageFailures([rdsBudgetAp6, vpc001BudgetAp6]);
+  assert.equal(budgetGroup.regionalConnectivityFailures.length, 0);
+  const vpcBudgetEntry = budgetGroup.nonConnectivityFailures.find((f) => f.service === "VPC");
+  assert.equal(vpcBudgetEntry.category, "COLLECTION_ERROR");
+  assert.equal(vpcBudgetEntry.required_permission, null);
+
+  const rdsThrottleAp6 = {
+    service: "RDS",
+    label: "RDS Databases",
+    region: "ap-southeast-6",
+    reason: "An error occurred (ThrottlingException) when calling DescribeDBInstances: Rate exceeded",
+    required_permission: "rds:DescribeDBInstances",
+  };
+  const vpc001ThrottleAp6 = {
+    service: "VPC",
+    label: "vpc-0ap6throttle01 (VPC-001)",
+    region: "ap-southeast-6",
+    reason: "Could not verify public workloads in default VPC because RDS discovery failed in ap-southeast-6: An error occurred (ThrottlingException) when calling DescribeDBInstances: Rate exceeded",
+    required_permission: null,
+  };
+  const throttleGroup = groupCoverageFailures([rdsThrottleAp6, vpc001ThrottleAp6]);
+  assert.equal(throttleGroup.regionalConnectivityFailures.length, 0);
+  const vpcThrottleEntry = throttleGroup.nonConnectivityFailures.find((f) => f.service === "VPC");
+  assert.equal(vpcThrottleEntry.category, "THROTTLING_OR_TRANSIENT");
+  assert.equal(vpcThrottleEntry.required_permission, null);
 }
 
 console.log("All Phase 2 frontend rule catalog, coverage/scoring integrity, and absolute-URL checks passed.");
