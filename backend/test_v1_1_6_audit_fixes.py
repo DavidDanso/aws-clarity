@@ -622,6 +622,19 @@ class TestF09SecurityGroupAndIamTrustRuleInteractions(unittest.TestCase):
         self.assertIn("IAM-008", issue_ids)
 
 
+class TestF17CloudWatchCostFootnote(unittest.TestCase):
+    """F-17: COST_TRANSPARENCY.md must disclose CloudWatch's 1M/month Always-Free API request pool nuance."""
+
+    def test_cost_transparency_includes_cloudwatch_free_pool_footnote(self):
+        repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+        with open(os.path.join(repo_root, "docs", "COST_TRANSPARENCY.md"), encoding="utf-8") as fh:
+            doc = fh.read()
+        self.assertIn("1,000,000", doc)
+        self.assertIn("DescribeAlarms", doc)
+        self.assertIn("https://aws.amazon.com/cloudwatch/pricing/", doc)
+
+
+
 
 
 
