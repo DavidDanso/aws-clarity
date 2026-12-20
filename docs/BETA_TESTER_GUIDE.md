@@ -173,7 +173,7 @@ Choose the authentication option that fits your AWS setup:
    aws sts get-caller-identity --profile my-readonly-profile
    ```
 2. **Dedicated customer-owned least-privilege read-only IAM role (recommended for strict least privilege):**
-   - Inspect the exact **29 default read-only IAM actions** across the 9 default service groups via `aws-clarity policy --zero-cost-only` (or all **35 IAM actions** including the 6 optional S3 metadata actions via `aws-clarity policy`) and review [docs/IAM_PERMISSIONS.md](./IAM_PERMISSIONS.md).
+   - Inspect the exact **29 default read-only IAM actions** across the 9 default service groups via `aws-clarity policy` (or all **35 IAM actions** including the 6 optional S3 metadata actions via `aws-clarity policy --include-s3-checks`) and review [docs/IAM_PERMISSIONS.md](./IAM_PERMISSIONS.md).
    - Optionally deploy [`infra/aws-clarity-readonly-role.yaml`](../infra/aws-clarity-readonly-role.yaml) in your own target commercial AWS account using an **exact IAM user ARN or IAM role ARN** as `TrustedPrincipalArn` (leave `IncludeS3Checks=false` initially).
    - Assume it locally with `--role-arn`:
      ```bash

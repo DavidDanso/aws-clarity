@@ -24,11 +24,11 @@ AWS Clarity uses **29 read-only IAM actions by default** (9 zero-request-charge 
 ## Generating the Exact Policy JSON via CLI
 
 ```bash
-# 29 zero-request-charge actions (default scan)
-aws-clarity policy --zero-cost-only --output aws-clarity-policy-default.json
+# 29 zero-request-charge actions (default scan — matches `scan` and `doctor` defaults)
+aws-clarity policy --output aws-clarity-policy-default.json
 
-# 35 actions (including optional S3 metadata checks)
-aws-clarity policy --output aws-clarity-policy-with-s3.json
+# 35 actions (including 6 optional S3 metadata checks)
+aws-clarity policy --include-s3-checks --output aws-clarity-policy-with-s3.json
 ```
 
 ## Important Permission & Scope Notes

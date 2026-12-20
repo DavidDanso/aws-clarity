@@ -1832,7 +1832,7 @@ def evaluate(
                             "ConsoleActivity": console_evidence,
                         },
                         fix="Open IAM → Users → Select User → Security credentials → Assign MFA device (hardware key or authenticator app). For non-human automation users, migrate to short-lived IAM roles.",
-                        verify="Confirm at least one MFA device is active for this user, then re-scan in AWS Clarity.",
+                        verify="Confirm at least one MFA device is active for this user, then re-run `aws-clarity scan` and import the new report.",
                         resource=r,
                     ))
 
@@ -1863,7 +1863,7 @@ def evaluate(
                             why="Key age alone does not mean a key is compromised, but long-lived static credentials carry a larger blast radius if ever leaked. Rotating keys or migrating to temporary IAM roles reduces exposure.",
                             evidence={"User": user_name, "KeysOver90Days": ", ".join(stale_keys)},
                             fix="Do NOT delete an active key immediately—doing so can break scripts or CI pipelines. Create a replacement key (or migrate the workload to an IAM role), update all dependent applications, deactivate the old key first to confirm nothing breaks, and then delete it.",
-                            verify="Re-scan in AWS Clarity after replacing and removing active keys older than 90 days.",
+                            verify="Re-run `aws-clarity scan` and import the new report after replacing and removing active keys older than 90 days.",
                             resource=r,
                         ))
 

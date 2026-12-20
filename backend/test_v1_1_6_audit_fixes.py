@@ -475,4 +475,76 @@ class TestF08IamGetLoginProfileAndMfa(unittest.TestCase):
                     self.assertEqual(doc["permission_checks"]["IAM"]["status"], "MISSING")
 
 
+class TestF05CliPolicyDefaultsAndDocs(unittest.TestCase):
+    """F-05: Align `aws-clarity policy` default with scan/doctor, update IAM-009/010 verify copy, and fix doc mismatches."""
+
+    def test_policy_default_matches_scan_and_doctor_29_actions_and_opt_in_s3_is_35(self):
+        import io
+        import json
+        from contextlib import redirect_stdout
+        import aws_clarity_cli
+
+        out_default, out_zero, out_s3 = io.StringIO(), io.StringIO(), io.StringIO()
+        with redirect_stdout(out_default):
+            self.assertEqual(aws_clarity_cli.main(["policy"]), 0)
+        with redirect_stdout(out_zero):
+            self.assertEqual(aws_clarity_cli.main(["policy", "--zero-cost-only"]), 0)
+        with redirect_stdout(out_s3):
+            self.assertEqual(aws_clarity_cli.main(["policy", "--include-s3-checks"]), 0)
+
+        acts_default = json.loads(out_default.getvalue())["Statement"][0]["Action"]
+        acts_zero = json.loads(out_zero.getvalue())["Statement"][0]["Action"]
+        acts_s3 = json.loads(out_s3.getvalue())["Statement"][0]["Action"]
+        self.assertEqual(len(acts_default), 29)
+        self.assertEqual(acts_default, acts_zero)
+        self.assertEqual(len(acts_s3), 35)
+        self.assertTrue(any(a.startswith("s3:") for a in acts_s3))
+        self.assertFalse(any(a.startswith("s3:") for a in acts_default))
+
+    def test_iam_009_and_iam_010_verify_text_uses_local_cli_wording(self):
+        now = datetime.datetime.now(datetime.timezone.utc)
+        user = {
+            "id": "AIDA-TEST",
+            "name": "alice",
+            "type": "iam_user",
+            "service": "IAM",
+            "region": "global",
+            "raw": {
+                "user_name": "alice",
+                "has_login_profile": True,
+                "mfa_devices_count": 0,
+                "attached_managed_policies": [],
+                "inline_policies": {},
+                "access_keys": [
+                    {
+                        "access_key_id": "AKIA************TEST",
+                        "status": "Active",
+                        "create_date": now - datetime.timedelta(days=120),
+                    }
+                ],
+            },
+        }
+        evaluated = misconfig.evaluate(None, {"iam_users": [user]})["iam_users"][0]
+        by_rule = {i["rule_id"]: i for i in evaluated["issues"]}
+        for rid in ("IAM-009", "IAM-010"):
+            self.assertNotIn("re-scan in aws clarity", by_rule[rid]["verify"].lower())
+            self.assertIn("aws-clarity scan", by_rule[rid]["verify"])
+
+    def test_docs_and_release_workflow_checksum_and_copy_fixes(self):
+        repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+        def _read(*parts):
+            with open(os.path.join(repo_root, *parts), encoding="utf-8") as fh:
+                return fh.read()
+        self.assertIn("shasum -a 256 -c SHA256SUMS.txt --ignore-missing", _read("SECURITY.md"))
+        self.assertIn("shasum -a 256 -c SHA256SUMS.txt --ignore-missing", _read(".github", "workflows", "ci-release.yml"))
+        readme = _read("README.md")
+        self.assertIn("./docs/AUDIT.md", readme)
+        self.assertIn("Explore the demo, no AWS needed", readme)
+        self.assertNotIn("v1.0.0 Hardening", _read("docs", "THREAT_MODEL.md"))
+        imp = _read("frontend", "src", "utils", "reportImporter.js")
+        self.assertNotIn("Explore Live Demo", imp)
+        self.assertIn("Explore the demo, no AWS needed", imp)
+
+
+
 

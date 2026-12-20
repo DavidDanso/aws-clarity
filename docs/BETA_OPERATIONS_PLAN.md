@@ -73,7 +73,7 @@ Every beta communication and onboarding page must accurately reflect the verifie
 - **35 total IAM actions** when optional S3 checks are explicitly enabled (**10 supported services overall**: 9 default service groups plus optional S3).
 - **No S3 object-content access:** Never requests `s3:ListBucket` or `s3:GetObject`.
 - **Zero write, delete, remediation, or infrastructure modification actions.**
-- **Inspect before granting access:** Review [docs/IAM_PERMISSIONS.md](./IAM_PERMISSIONS.md), inspect [infra/aws-clarity-readonly-role.yaml](../infra/aws-clarity-readonly-role.yaml), or run `aws-clarity policy --zero-cost-only` (29 default actions) / `aws-clarity policy` (35 actions with optional S3) locally.
+- **Inspect before granting access:** Review [docs/IAM_PERMISSIONS.md](./IAM_PERMISSIONS.md), inspect [infra/aws-clarity-readonly-role.yaml](../infra/aws-clarity-readonly-role.yaml), or run `aws-clarity policy` (29 default actions) / `aws-clarity policy --include-s3-checks` (35 actions with optional S3) locally.
 - **`ExternalId` & cross-account role option:** Participants can use an existing read-only AWS CLI/SSO profile or deploy the customer-owned CloudFormation role template (`infra/aws-clarity-readonly-role.yaml`) and assume it locally via `--role-arn`. `sts:ExternalId` is an optional confused-deputy mitigation for cross-account trust policies (not a password or secret); leave it blank for same-account assumption with an exact IAM user/role ARN, or pass `--external-id` (or `external_id` in `~/.aws/config`) when the target role's trust policy requires it.
 
 ### Explicit User Control

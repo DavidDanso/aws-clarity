@@ -176,7 +176,7 @@ export function parseLocalAssessmentReport(rawText, fileSizeBytes = null) {
   if (safe.is_demo === true) {
     throw new Error(
       "Demo fixtures cannot be imported as real AWS account assessments. " +
-        "Next: Use 'Explore Live Demo' on the home screen to inspect sample data."
+        "Next: Use 'Explore the demo, no AWS needed' on the home screen to inspect sample data."
     );
   }
 

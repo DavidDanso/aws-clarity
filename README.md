@@ -103,7 +103,7 @@ aws sts get-caller-identity --profile my-profile
 
 *(Windows PowerShell virtual environment: from your download folder, run `py -m venv "$HOME\.aws-clarity"`, `& "$HOME\.aws-clarity\Scripts\pip.exe" install .\aws_clarity-1.1.5-py3-none-any.whl`, and `& "$HOME\.aws-clarity\Scripts\aws-clarity.exe" version`. See [Getting Started](./docs/GETTING_STARTED.md) for full Windows and CloudFormation role instructions.)*
 
-Then open the deployed AWS Clarity dashboard at **https://dmydkbmdw1lzr.cloudfront.net** (or run `cd frontend && npm run dev` locally for development) and drop `aws-clarity-report.json`—you can even turn off your Wi-Fi before dropping the file—or click **Live Demo** to inspect synthetic sample data with zero AWS credentials.
+Then open the deployed AWS Clarity dashboard at **https://dmydkbmdw1lzr.cloudfront.net** (or run `cd frontend && npm run dev` locally for development) and drop `aws-clarity-report.json`—you can even turn off your Wi-Fi before dropping the file—or click **Explore the demo, no AWS needed** to inspect synthetic sample data with zero AWS credentials.
 
 ---
 
@@ -115,6 +115,7 @@ Then open the deployed AWS Clarity dashboard at **https://dmydkbmdw1lzr.cloudfro
 | [IAM Permissions](./docs/IAM_PERMISSIONS.md) | Exact 29 zero-cost default actions & 6 optional S3 actions (action-by-action purpose and cost) |
 | [Supported Services & Rules](./docs/SUPPORTED_SERVICES_AND_RULES.md) | 10 AWS services, 17 resource types, 43 deterministic rules, health score formula, and limitations |
 | [Security & Privacy Architecture](./docs/SECURITY_AND_PRIVACY.md) | Network behaviour, CSP `connect-src 'none'`, import validation, sanitized sharing, and honest boundaries |
+| [10-Minute Independent Audit Guide](./docs/AUDIT.md) | Step-by-step independent audit checklist for permissions, read-only guardrails, CSP, and build provenance |
 | [Cost Transparency](./docs/COST_TRANSPARENCY.md) | Verified \$0 static hosting options & full customer-side AWS API pricing audit |
 | [Troubleshooting](./docs/TROUBLESHOOTING.md) | SSO tokens, missing permissions, optional S3 checks, and report import errors |
 | [Infrastructure Migration Plan](./docs/INFRASTRUCTURE_MIGRATION.md) | Safe decommissioning plan for legacy hosted Lambda/API Gateway/DynamoDB infrastructure |

@@ -38,7 +38,7 @@ AWS Clarity provides visibility and assessment of supported AWS configurations. 
 
 1. **SHA-256 checksums** verify that your downloaded file was not corrupted or altered relative to the release's `SHA256SUMS.txt` file:
    ```bash
-   shasum -a 256 -c SHA256SUMS.txt
+   shasum -a 256 -c SHA256SUMS.txt --ignore-missing
    ```
    *(Important: A checksum downloaded from the same location as the artifact is **not** a cryptographic publisher signature—if a release page were compromised, an attacker could replace both the artifact and `SHA256SUMS.txt`.)*
 2. **GitHub Actions Build Provenance Attestations** (for releases published with `ci-release.yml` v1.1.0+) cryptographically link a downloaded artifact back to the exact GitHub Actions workflow run and commit in `DavidDanso/aws-clarity`:

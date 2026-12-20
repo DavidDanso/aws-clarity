@@ -175,12 +175,15 @@ class TestLocalFirstScannerAndCLI(unittest.TestCase):
                 self.assertNotIn(forbidden, stdout_buf.getvalue())
 
     def test_cli_policy_and_version_commands(self):
-        out_default, out_full = io.StringIO(), io.StringIO()
+        out_default, out_zero, out_full = io.StringIO(), io.StringIO(), io.StringIO()
         with redirect_stdout(out_default):
+            self.assertEqual(aws_clarity_cli.main(["policy"]), 0)
+        with redirect_stdout(out_zero):
             self.assertEqual(aws_clarity_cli.main(["policy", "--zero-cost-only"]), 0)
         with redirect_stdout(out_full):
-            self.assertEqual(aws_clarity_cli.main(["policy"]), 0)
+            self.assertEqual(aws_clarity_cli.main(["policy", "--include-s3-checks"]), 0)
         self.assertEqual(len(json.loads(out_default.getvalue())["Statement"][0]["Action"]), 29)
+        self.assertEqual(len(json.loads(out_zero.getvalue())["Statement"][0]["Action"]), 29)
         self.assertEqual(len(json.loads(out_full.getvalue())["Statement"][0]["Action"]), 35)
 
 

@@ -842,7 +842,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
 
 
 def cmd_policy(args: argparse.Namespace) -> int:
-    doc = build_policy_document(include_s3=not args.zero_cost_only)
+    include_s3 = bool(getattr(args, "include_s3_checks", False)) and not bool(getattr(args, "zero_cost_only", False))
+    doc = build_policy_document(include_s3=include_s3)
     text = json.dumps(doc, indent=2) + "\n"
     if args.output is not None:
         try:
@@ -929,8 +930,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_scan.add_argument("--compact", action="store_true", help="Write compact JSON instead of pretty-printed JSON")
     p_scan.set_defaults(func=cmd_scan)
 
-    p_pol = sub.add_parser("policy", help="Print the exact least-privilege read-only IAM policy JSON")
-    p_pol.add_argument("--zero-cost-only", action="store_true", help="Emit only the 29 zero-request-charge actions (excluding S3)")
+    p_pol = sub.add_parser("policy", help="Print the exact least-privilege read-only IAM policy JSON (29 default zero-cost actions)")
+    p_pol.add_argument(
+        "--include-s3-checks",
+        action="store_true",
+        help="Include the 6 optional S3 metadata actions (35 total actions) for --include-s3-checks scans",
+    )
+    p_pol.add_argument(
+        "--zero-cost-only",
+        action="store_true",
+        help="Emit only the 29 zero-request-charge default actions (default behavior; kept for compatibility)",
+    )
     p_pol.add_argument("--output", "-o", help="Optional path to write the IAM policy JSON")
     p_pol.set_defaults(func=cmd_policy)
 
