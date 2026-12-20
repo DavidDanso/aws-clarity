@@ -637,7 +637,7 @@ export function buildDemoScanData() {
 
   return {
     schema_version: "aws-clarity-report/v1",
-    scanner_version: "1.1.4",
+    scanner_version: "1.1.5",
     execution_mode: "demo-static",
     is_demo: true,
     status: "INCOMPLETE",
