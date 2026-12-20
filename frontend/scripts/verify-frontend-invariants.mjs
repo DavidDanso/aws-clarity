@@ -81,6 +81,30 @@ assert.equal(imported.imported_locally, true);
 assert.equal(imported.is_demo, false);
 assert.equal(imported.resources.vpcs[0].name, "prod-vpc");
 
+// 3b. F-12: Unicode bidi override/isolate characters must be stripped on import
+const bidiPayload = JSON.stringify({
+  schema_version: "aws-clarity-report/v1",
+  account_id: "123456789012",
+  regions: ["us-east-1"],
+  coverage: { status: "COMPLETE", services_skipped_optional: ["S3"], failures: [] },
+  resources: {
+    security_groups: [
+      {
+        id: "sg-bidi1",
+        name: "sg-\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\u200e\u200ftest",
+        type: "security_group",
+        service: "EC2",
+        status: "HEALTHY",
+        region: "us-east-1",
+        assessment: { status: "COMPLETE", checks: [{ rule_id: "SG-001", status: "PASSED" }] },
+        issues: [],
+      },
+    ],
+  },
+});
+const importedBidi = parseLocalAssessmentReport(bidiPayload);
+assert.equal(importedBidi.resources.security_groups[0].name, "sg-test", "Unicode bidi chars must be stripped");
+
 // 4. Optional S3 check status is SKIPPED_OPTIONAL (never PASSED or HEALTHY)
 const s3Check = SECURITY_CHECKS.find((c) => c.id === "S3-002");
 const skippedEval = evaluateCheckStatus(s3Check, [], ["S3"]);

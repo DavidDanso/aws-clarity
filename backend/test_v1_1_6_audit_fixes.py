@@ -546,5 +546,20 @@ class TestF05CliPolicyDefaultsAndDocs(unittest.TestCase):
         self.assertIn("Explore the demo, no AWS needed", imp)
 
 
+class TestF12UnicodeBidiSanitization(unittest.TestCase):
+    """F-12: Strip Unicode bidirectional override/isolate characters from untrusted metadata."""
+
+    def test_sanitize_metadata_text_strips_all_bidi_control_chars(self):
+        import utils
+
+        bidi_chars = "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\u200e\u200f"
+        raw = f"prod-sg-{bidi_chars}-us-east-1"
+        cleaned = utils.sanitize_metadata_text(raw)
+        self.assertEqual(cleaned, "prod-sg--us-east-1")
+        for ch in bidi_chars:
+            self.assertNotIn(ch, cleaned)
+
+
+
 
 

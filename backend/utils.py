@@ -26,7 +26,7 @@ _UNSUPPORTED_REGION_PREFIXES = ("us-gov-", "cn-", "us-iso", "eu-isoe-", "us-isof
 EXTERNAL_ID_PATTERN = re.compile(r"^[A-Za-z0-9+=,.@:/_-]{2,128}$")
 DEFAULT_EXTERNAL_ID = "aws-clarity-scan"
 
-CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 _CREDENTIAL_VALUE_RE = re.compile(
     r"(?i)(aws_secret_access_key|aws_session_token|SecretAccessKey|SessionToken|SecurityToken|TokenCode|mfa_code)\s*([:=])\s*([^\s,'\"\}]+)"
 )
