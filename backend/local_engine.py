@@ -1538,6 +1538,18 @@ def run_local_scan(
     # Prune raw policy documents after evaluation so full reports remain minimal
     _minimize_report_resources_post_eval(resources)
 
+    # Sort resources, scanner_statuses, and coverage_failures deterministically (F-16)
+    for key in list(resources.keys()):
+        if isinstance(resources[key], list):
+            resources[key].sort(key=lambda item: (str(item.get("region") or ""), str(item.get("id") or "")))
+    scanner_statuses.sort(
+        key=lambda item: (
+            str(item.get("service") or ""),
+            str(item.get("key") or ""),
+            str(item.get("region") or ""),
+        )
+    )
+
     all_resources = [
         r
         for group in resources.values()
@@ -1605,6 +1617,15 @@ def run_local_scan(
             ),
             "verify": "Re-run `aws-clarity scan` across all enabled regions and import the new report to confirm an active multi-region CloudTrail trail appears.",
         })
+
+    coverage_failures.sort(
+        key=lambda item: (
+            str(item.get("service") or ""),
+            str(item.get("label") or ""),
+            str(item.get("region") or ""),
+            str(item.get("reason") or ""),
+        )
+    )
 
     is_incomplete = len(coverage_failures) > 0 or any(
         (r.get("assessment") or {}).get("status") == "INCOMPLETE"

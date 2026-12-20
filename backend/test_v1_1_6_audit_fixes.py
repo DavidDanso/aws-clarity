@@ -644,6 +644,80 @@ class TestF14ReadmeShallowClone(unittest.TestCase):
         self.assertIn("git clone --depth 1 https://github.com/DavidDanso/aws-clarity.git", readme)
 
 
+class TestF16DeterministicOutputSorting(unittest.TestCase):
+    """F-16: resources[*] sorted by (region, id) and scanner_statuses sorted by (service, key, region)."""
+
+    def test_resources_and_scanner_statuses_are_deterministically_sorted_across_concurrent_regions(self):
+        import time
+
+        def _make_session(delay_map):
+            def _ec2(region):
+                c = MagicMock()
+                c.describe_regions.return_value = {
+                    "Regions": [{"RegionName": "us-west-2"}, {"RegionName": "eu-west-1"}]
+                }
+
+                def _pag(op):
+                    p = MagicMock()
+                    if op == "describe_vpcs":
+                        def _vpcs():
+                            time.sleep(delay_map.get(region, 0.0))
+                            return [
+                                {
+                                    "Vpcs": [
+                                        {"VpcId": f"vpc-z-{region}", "CidrBlock": "10.0.0.0/16", "IsDefault": False, "State": "available"},
+                                        {"VpcId": f"vpc-a-{region}", "CidrBlock": "10.1.0.0/16", "IsDefault": False, "State": "available"},
+                                    ]
+                                }
+                            ]
+                        p.paginate.side_effect = _vpcs
+                    else:
+                        key = {
+                            "describe_instances": "Reservations",
+                            "describe_security_groups": "SecurityGroups",
+                            "describe_internet_gateways": "InternetGateways",
+                            "describe_nat_gateways": "NatGateways",
+                            "describe_volumes": "Volumes",
+                            "describe_snapshots": "Snapshots",
+                        }[op]
+                        p.paginate.return_value = [{key: []}]
+                    return p
+
+                c.get_paginator.side_effect = _pag
+                c.describe_addresses.return_value = {"Addresses": []}
+                return c
+
+            return _make_clean_local_session({"ec2": _ec2})
+
+        r1 = local_engine.run_local_scan(
+            _make_session({"eu-west-1": 0.05, "us-west-2": 0.0}),
+            regions=["us-west-2", "eu-west-1"],
+            include_s3_checks=False,
+        )
+        r2 = local_engine.run_local_scan(
+            _make_session({"eu-west-1": 0.0, "us-west-2": 0.05}),
+            regions=["us-west-2", "eu-west-1"],
+            include_s3_checks=False,
+        )
+
+        vpc_keys_1 = [(v["region"], v["id"]) for v in r1["resources"]["vpcs"]]
+        vpc_keys_2 = [(v["region"], v["id"]) for v in r2["resources"]["vpcs"]]
+        expected_vpcs = [
+            ("eu-west-1", "vpc-a-eu-west-1"),
+            ("eu-west-1", "vpc-z-eu-west-1"),
+            ("us-west-2", "vpc-a-us-west-2"),
+            ("us-west-2", "vpc-z-us-west-2"),
+        ]
+        self.assertEqual(vpc_keys_1, expected_vpcs)
+        self.assertEqual(vpc_keys_1, vpc_keys_2)
+
+        ss_keys_1 = [(s["service"], s["key"], s["region"]) for s in r1["coverage"]["scanner_statuses"]]
+        ss_keys_2 = [(s["service"], s["key"], s["region"]) for s in r2["coverage"]["scanner_statuses"]]
+        self.assertEqual(ss_keys_1, sorted(ss_keys_1))
+        self.assertEqual(ss_keys_1, ss_keys_2)
+
+
+
 
 
 
