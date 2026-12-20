@@ -16,6 +16,7 @@ import io
 import os
 import socket
 import sys
+import threading
 import time
 import unittest
 from contextlib import ExitStack, redirect_stdout
@@ -751,6 +752,426 @@ class TestBotocoreEndpointTimeoutClassification(unittest.TestCase):
         self.assertEqual(vpc_f["required_permission"], "ec2:DescribeInternetGateways")
         self.assertIn("UnauthorizedOperation", vpc_f["reason"])
         self.assertNotIn("not a missing IAM permission", vpc_f["reason"])
+
+
+class TestVpc001CrossServiceDependencyClassification(unittest.TestCase):
+    """Regression tests for VPC-001 cross-service dependency classification (Scenarios A-G)."""
+
+    @staticmethod
+    def _default_vpc(region: str, vpc_id: str = "vpc-0default12345678") -> dict:
+        return {
+            "id": vpc_id,
+            "name": vpc_id,
+            "service": "VPC",
+            "type": "VPC",
+            "region": region,
+            "raw": {
+                "vpc_id": vpc_id,
+                "is_default": True,
+                "cidr_block": "172.31.0.0/16",
+                "state": "available",
+            },
+        }
+
+    @staticmethod
+    def _public_ec2(region: str, vpc_id: str = "vpc-0default12345678", inst_id: str = "i-0public12345678") -> dict:
+        return {
+            "id": inst_id,
+            "name": "web-public",
+            "service": "EC2",
+            "type": "EC2 Instance",
+            "region": region,
+            "raw": {
+                "instance_id": inst_id,
+                "state": "running",
+                "public_ip": "198.51.100.10",
+                "vpc_id": vpc_id,
+                "http_tokens": "required",
+                "instance_type": "t3.micro",
+            },
+        }
+
+    def _run_scan(self, regions: list[str], overrides: dict, deadline_s: float = 90.0) -> dict:
+        fake_session = MagicMock()
+        fake_session.client.return_value = MagicMock()
+        with ExitStack() as stack:
+            stack.enter_context(patch("lambda_handler._probe_region_endpoint", return_value=(True, None)))
+            stack.enter_context(patch("lambda_handler._probe_service_endpoint", return_value=(True, None)))
+            stack.enter_context(
+                patch(
+                    "local_engine.verify_identity",
+                    return_value={"account_id": "123456789012", "caller_arn": "arn:aws:iam::123456789012:user/test"},
+                )
+            )
+            stack.enter_context(patch("local_engine.iam.scan_roles", return_value=[]))
+            stack.enter_context(patch("local_engine.iam.scan_users", return_value=[]))
+            for mod_name, fn_name in TestServiceAwareRegionalFallback.ALL_REGIONAL_PATCHES:
+                mod = getattr(lambda_handler, mod_name)
+                if mod_name in overrides:
+                    stack.enter_context(patch.object(mod, fn_name, side_effect=overrides[mod_name]))
+                else:
+                    stack.enter_context(patch.object(mod, fn_name, return_value=[]))
+
+            return local_engine.run_local_scan(
+                fake_session,
+                regions=regions,
+                include_s3_checks=False,
+                deadline_s=deadline_s,
+            )
+
+    def test_scenario_a_connectivity_dependency_failure_sets_null_permission_and_unavailable_vpc(self):
+        """Scenario A: EC2/VPC succeed in ap-southeast-6 while RDS times out -> VPC-001 has required_permission=None and VPC is UNAVAILABLE."""
+        def vpcs_ok(_session, region):
+            return [self._default_vpc(region, "vpc-0ap6default0001")]
+
+        def rds_timeout(_session, region):
+            raise lambda_handler.ScannerError(
+                f'Connect timeout on endpoint URL: "https://rds.{region}.amazonaws.com/"'
+            )
+
+        report = self._run_scan(["ap-southeast-6"], {"vpcs": vpcs_ok, "rds": rds_timeout})
+
+        self.assertEqual(report["status"], "INCOMPLETE")
+        self.assertFalse(report["summary"]["health_score_available"])
+        self.assertIn("ap-southeast-6", report["coverage"]["regions_failed"])
+
+        failures = report["coverage"]["failures"]
+        vpc_failures = [f for f in failures if f["service"] == "VPC"]
+        rds_failures = [f for f in failures if f["service"] == "RDS"]
+        self.assertEqual(len(rds_failures), 1)
+        self.assertEqual(len(vpc_failures), 1)
+
+        vpc_f = vpc_failures[0]
+        self.assertEqual(vpc_f["region"], "ap-southeast-6")
+        self.assertIn("VPC-001", vpc_f["label"])
+        self.assertIsNone(vpc_f["required_permission"], "Connectivity-blocked VPC-001 must have required_permission=None")
+        self.assertIn("RDS discovery failed", vpc_f["reason"])
+        self.assertIn("Connect timeout on endpoint URL", vpc_f["reason"])
+        self.assertIn("not a missing IAM permission", vpc_f["reason"])
+        self.assertNotIn("ec2:DescribeVpcs", str(vpc_f["required_permission"]))
+
+        self.assertEqual(report["permission_checks"]["EC2"]["status"], "PASSED")
+        self.assertEqual(report["permission_checks"]["RDS"]["status"], "UNAVAILABLE")
+        self.assertEqual(report["permission_checks"]["VPC"]["status"], "UNAVAILABLE")
+        self.assertNotEqual(report["permission_checks"]["VPC"]["status"], "MISSING")
+
+    def test_scenario_b_genuine_ec2_permission_failures_retain_accurate_ec2_actions(self):
+        """Scenario B: Genuine EC2 VPC and EC2 Instance AccessDenied/UnauthorizedOperation retain exact EC2 actions."""
+        # B1: Direct ec2:DescribeVpcs UnauthorizedOperation
+        def vpcs_denied(_session, _region):
+            raise lambda_handler.ScannerError(
+                "An error occurred (UnauthorizedOperation) when calling DescribeVpcs: You are not authorized"
+            )
+
+        report_b1 = self._run_scan(["us-east-1"], {"vpcs": vpcs_denied})
+        self.assertEqual(report_b1["status"], "INCOMPLETE")
+        vpc_f1 = next(f for f in report_b1["coverage"]["failures"] if f["service"] == "VPC")
+        self.assertEqual(vpc_f1["required_permission"], "ec2:DescribeVpcs")
+        self.assertIn("UnauthorizedOperation", vpc_f1["reason"])
+        self.assertEqual(report_b1["permission_checks"]["VPC"]["status"], "MISSING")
+
+        # B2: ec2:DescribeVpcs succeeds, ec2:DescribeInstances fails with AccessDenied
+        def vpcs_ok(_session, region):
+            return [self._default_vpc(region, "vpc-0use1default001")]
+
+        def ec2_denied(_session, _region):
+            raise lambda_handler.ScannerError(
+                "An error occurred (AccessDenied) when calling DescribeInstances: User is not authorized"
+            )
+
+        report_b2 = self._run_scan(["us-east-1"], {"vpcs": vpcs_ok, "ec2": ec2_denied})
+        self.assertEqual(report_b2["status"], "INCOMPLETE")
+        ec2_f2 = next(f for f in report_b2["coverage"]["failures"] if f["service"] == "EC2")
+        vpc_f2 = next(f for f in report_b2["coverage"]["failures"] if f["service"] == "VPC")
+        self.assertEqual(ec2_f2["required_permission"], "ec2:DescribeInstances")
+        self.assertEqual(vpc_f2["required_permission"], "ec2:DescribeInstances")
+        self.assertNotEqual(vpc_f2["required_permission"], "ec2:DescribeVpcs")
+        self.assertIn("EC2 discovery failed", vpc_f2["reason"])
+        self.assertIn("AccessDenied", vpc_f2["reason"])
+        self.assertEqual(report_b2["permission_checks"]["EC2"]["status"], "MISSING")
+        self.assertEqual(report_b2["permission_checks"]["VPC"]["status"], "UNAVAILABLE")
+
+    def test_scenario_c_genuine_rds_permission_failure_reports_rds_action_not_describe_vpcs(self):
+        """Scenario C: EC2/VPC succeed while RDS fails with AccessDenied -> VPC-001 identifies rds:DescribeDBInstances, never ec2:DescribeVpcs."""
+        def vpcs_ok(_session, region):
+            return [self._default_vpc(region, "vpc-0ap6default0002")]
+
+        def rds_denied(_session, _region):
+            raise lambda_handler.ScannerError(
+                "An error occurred (AccessDenied) when calling DescribeDBInstances: User is not authorized"
+            )
+
+        report = self._run_scan(["ap-southeast-6"], {"vpcs": vpcs_ok, "rds": rds_denied})
+
+        self.assertEqual(report["status"], "INCOMPLETE")
+        self.assertFalse(report["summary"]["health_score_available"])
+        rds_f = next(f for f in report["coverage"]["failures"] if f["service"] == "RDS")
+        vpc_f = next(f for f in report["coverage"]["failures"] if f["service"] == "VPC")
+
+        self.assertEqual(rds_f["required_permission"], "rds:DescribeDBInstances")
+        self.assertEqual(vpc_f["required_permission"], "rds:DescribeDBInstances")
+        self.assertNotEqual(vpc_f["required_permission"], "ec2:DescribeVpcs")
+        self.assertIn("RDS discovery failed", vpc_f["reason"])
+        self.assertIn("AccessDenied", vpc_f["reason"])
+        self.assertEqual(report["permission_checks"]["RDS"]["status"], "MISSING")
+        self.assertEqual(report["permission_checks"]["EC2"]["status"], "PASSED")
+        self.assertEqual(report["permission_checks"]["VPC"]["status"], "UNAVAILABLE")
+
+    def test_scenario_d_scanner_time_budget_failure_does_not_invent_iam_permission(self):
+        """Scenario D: RDS exceeding scanner time budget leaves VPC-001 required_permission=None and VPC UNAVAILABLE."""
+        release_rds = threading.Event()
+
+        def vpcs_ok(_session, region):
+            return [self._default_vpc(region, "vpc-0ap6budget0001")]
+
+        def rds_exceeds_budget(_session, _region):
+            release_rds.wait(timeout=3.0)
+            return []
+
+        try:
+            report = self._run_scan(
+                ["ap-southeast-6"],
+                {"vpcs": vpcs_ok, "rds": rds_exceeds_budget},
+                deadline_s=0.1,
+            )
+        finally:
+            release_rds.set()
+
+        self.assertEqual(report["status"], "INCOMPLETE")
+        self.assertFalse(report["summary"]["health_score_available"])
+        vpc_f = next(f for f in report["coverage"]["failures"] if f["service"] == "VPC")
+        self.assertEqual(vpc_f["region"], "ap-southeast-6")
+        self.assertIn("VPC-001", vpc_f["label"])
+        self.assertIsNone(
+            vpc_f["required_permission"],
+            "Time-budget exhaustion must not attach rds:DescribeDBInstances or any IAM action to VPC-001",
+        )
+        self.assertIn("RDS discovery failed", vpc_f["reason"])
+        self.assertIn("Collector exceeded scan time budget", vpc_f["reason"])
+        self.assertEqual(report["permission_checks"]["EC2"]["status"], "PASSED")
+        self.assertEqual(report["permission_checks"]["VPC"]["status"], "UNAVAILABLE")
+
+    def test_scenario_e_throttling_and_service_errors_do_not_invent_iam_permission(self):
+        """Scenario E: ThrottlingException, RequestLimitExceeded, and unexpected service errors leave VPC-001 required_permission=None."""
+        def vpcs_ok(_session, region):
+            return [self._default_vpc(region, f"vpc-0{region.replace('-', '')}throt")]
+
+        non_auth_errors = [
+            "An error occurred (ThrottlingException) when calling DescribeDBInstances: Rate exceeded",
+            "An error occurred (RequestLimitExceeded) when calling DescribeDBInstances: Request limit exceeded",
+            "An error occurred (ServiceUnavailable) when calling DescribeDBInstances: Service is temporarily unavailable",
+            "Unexpected upstream collector failure: internal error 500",
+        ]
+        for err_msg in non_auth_errors:
+            with self.subTest(error=err_msg):
+                def rds_non_auth(_session, _region, msg=err_msg):
+                    raise lambda_handler.ScannerError(msg)
+
+                report = self._run_scan(["ap-southeast-6"], {"vpcs": vpcs_ok, "rds": rds_non_auth})
+                self.assertEqual(report["status"], "INCOMPLETE")
+                vpc_f = next(f for f in report["coverage"]["failures"] if f["service"] == "VPC")
+                self.assertIsNone(
+                    vpc_f["required_permission"],
+                    f"Non-authorization error {err_msg!r} must not invent an IAM permission on VPC-001",
+                )
+                self.assertIn("RDS discovery failed", vpc_f["reason"])
+                self.assertIn(err_msg, vpc_f["reason"])
+                self.assertEqual(report["permission_checks"]["EC2"]["status"], "PASSED")
+                self.assertEqual(report["permission_checks"]["VPC"]["status"], "UNAVAILABLE")
+
+    def test_scenario_f_mixed_auth_and_non_auth_failures_preserve_only_genuine_denied_action(self):
+        """Scenario F: Mixed AccessDenied + connectivity/throttling/time-budget failures attribute only genuine denied actions."""
+        def vpcs_both(_session, region):
+            return [self._default_vpc(region, f"vpc-0{region.replace('-', '')}")]
+
+        def rds_mixed(_session, region):
+            if region == "ap-southeast-6":
+                raise lambda_handler.ScannerError(
+                    'Connect timeout on endpoint URL: "https://rds.ap-southeast-6.amazonaws.com/"'
+                )
+            raise lambda_handler.ScannerError(
+                "An error occurred (AccessDenied) when calling DescribeDBInstances: Explicit deny"
+            )
+
+        # F1: Cross-region mixed (ap-southeast-6 RDS timeout + us-east-1 RDS AccessDenied)
+        report_cross = self._run_scan(["ap-southeast-6", "us-east-1"], {"vpcs": vpcs_both, "rds": rds_mixed})
+        self.assertEqual(report_cross["status"], "INCOMPLETE")
+        vpc_ap6 = next(f for f in report_cross["coverage"]["failures"] if f["service"] == "VPC" and f["region"] == "ap-southeast-6")
+        vpc_use1 = next(f for f in report_cross["coverage"]["failures"] if f["service"] == "VPC" and f["region"] == "us-east-1")
+        self.assertIsNone(vpc_ap6["required_permission"], "Connectivity-only region must keep required_permission=None")
+        self.assertIn("Connect timeout on endpoint URL", vpc_ap6["reason"])
+        self.assertEqual(vpc_use1["required_permission"], "rds:DescribeDBInstances")
+        self.assertIn("AccessDenied", vpc_use1["reason"])
+        self.assertEqual(report_cross["permission_checks"]["RDS"]["status"], "MISSING")
+        self.assertIn("AccessDenied", report_cross["permission_checks"]["RDS"]["message"])
+        self.assertEqual(report_cross["permission_checks"]["VPC"]["status"], "UNAVAILABLE")
+
+        # F2: Same-region mixed (ap-southeast-6 RDS timeout + EC2 AccessDenied)
+        def ec2_denied_ap6(_session, _region):
+            raise lambda_handler.ScannerError(
+                "An error occurred (AccessDenied) when calling DescribeInstances: Not authorized"
+            )
+
+        report_same_conn = self._run_scan(
+            ["ap-southeast-6"],
+            {"vpcs": vpcs_both, "rds": rds_mixed, "ec2": ec2_denied_ap6},
+        )
+        vpc_same_conn = next(f for f in report_same_conn["coverage"]["failures"] if f["service"] == "VPC")
+        self.assertEqual(vpc_same_conn["required_permission"], "ec2:DescribeInstances")
+        self.assertNotIn("rds:DescribeDBInstances", vpc_same_conn["required_permission"])
+        self.assertNotIn("ec2:DescribeVpcs", vpc_same_conn["required_permission"])
+        self.assertIn("EC2:", vpc_same_conn["reason"])
+        self.assertIn("AccessDenied", vpc_same_conn["reason"])
+        self.assertIn("RDS:", vpc_same_conn["reason"])
+        self.assertIn("Connect timeout on endpoint URL", vpc_same_conn["reason"])
+        self.assertEqual(report_same_conn["permission_checks"]["EC2"]["status"], "MISSING")
+        self.assertEqual(report_same_conn["permission_checks"]["RDS"]["status"], "UNAVAILABLE")
+        self.assertEqual(report_same_conn["permission_checks"]["VPC"]["status"], "UNAVAILABLE")
+
+        # F3: Same-region mixed (EC2 AccessDenied + RDS ThrottlingException)
+        def rds_throttled(_session, _region):
+            raise lambda_handler.ScannerError(
+                "An error occurred (ThrottlingException) when calling DescribeDBInstances: Rate exceeded"
+            )
+
+        report_same_throttle = self._run_scan(
+            ["ap-southeast-6"],
+            {"vpcs": vpcs_both, "rds": rds_throttled, "ec2": ec2_denied_ap6},
+        )
+        vpc_same_throttle = next(f for f in report_same_throttle["coverage"]["failures"] if f["service"] == "VPC")
+        self.assertEqual(vpc_same_throttle["required_permission"], "ec2:DescribeInstances")
+        self.assertNotIn("rds:DescribeDBInstances", vpc_same_throttle["required_permission"])
+        self.assertIn("EC2:", vpc_same_throttle["reason"])
+        self.assertIn("AccessDenied", vpc_same_throttle["reason"])
+        self.assertIn("RDS:", vpc_same_throttle["reason"])
+        self.assertIn("ThrottlingException", vpc_same_throttle["reason"])
+        self.assertEqual(report_same_throttle["permission_checks"]["EC2"]["status"], "MISSING")
+        self.assertEqual(report_same_throttle["permission_checks"]["VPC"]["status"], "UNAVAILABLE")
+
+        # F4: Own VPC AccessDenied in us-east-1 + VPC-001 connectivity timeout in ap-southeast-6 -> VPC stays MISSING
+        def vpcs_mixed(_session, region):
+            if region == "us-east-1":
+                raise lambda_handler.ScannerError(
+                    "An error occurred (AccessDenied) when calling DescribeVpcs: Denied by SCP"
+                )
+            return [self._default_vpc(region, "vpc-0ap6mixed0001")]
+
+        def rds_timeout_ap6(_session, region):
+            if region == "ap-southeast-6":
+                raise lambda_handler.ScannerError(
+                    'Connect timeout on endpoint URL: "https://rds.ap-southeast-6.amazonaws.com/"'
+                )
+            return []
+
+        report_own = self._run_scan(["ap-southeast-6", "us-east-1"], {"vpcs": vpcs_mixed, "rds": rds_timeout_ap6})
+        self.assertEqual(report_own["permission_checks"]["VPC"]["status"], "MISSING")
+        self.assertIn("AccessDenied", report_own["permission_checks"]["VPC"]["message"])
+
+    def test_scenario_g_both_dependencies_succeed_evaluates_vpc001_normally(self):
+        """Scenario G: When EC2 and RDS succeed, VPC-001 passes on empty default VPC and flags exposed workloads."""
+        # Empty default VPC -> PASSED
+        report_clean = self._run_scan(
+            ["us-east-1"],
+            {"vpcs": lambda _s, r: [self._default_vpc(r, "vpc-0clean12345678")]},
+        )
+        self.assertEqual(report_clean["status"], "COMPLETE")
+        self.assertTrue(report_clean["summary"]["health_score_available"])
+        self.assertEqual(report_clean["coverage"]["failures"], [])
+        vpc_res = report_clean["resources"]["vpcs"][0]
+        self.assertEqual(vpc_res["status"], "HEALTHY")
+        self.assertEqual(vpc_res["assessment"]["checks"][0]["status"], "PASSED")
+
+        # Default VPC hosting a public EC2 instance -> WARNING (VPC-001 VIOLATED)
+        report_exposed = self._run_scan(
+            ["us-east-1"],
+            {
+                "vpcs": lambda _s, r: [self._default_vpc(r, "vpc-0exposed123456")],
+                "ec2": lambda _s, r: [self._public_ec2(r, "vpc-0exposed123456")],
+            },
+        )
+        self.assertEqual(report_exposed["status"], "COMPLETE")
+        self.assertTrue(report_exposed["summary"]["health_score_available"])
+        vpc_exp = report_exposed["resources"]["vpcs"][0]
+        self.assertEqual(vpc_exp["status"], "WARNING")
+        self.assertEqual(vpc_exp["issues"][0]["rule_id"], "VPC-001")
+
+    def test_resolve_check_failure_permission_requires_explicit_auth_denial_patterns(self):
+        """Direct unit check: _resolve_check_failure_permission propagates IAM actions only for explicit auth denials."""
+        auth_messages = [
+            "An error occurred (AccessDenied) when calling DescribeDBInstances",
+            "An error occurred (AccessDeniedException) when calling DescribeDBInstances",
+            "An error occurred (UnauthorizedOperation) when calling DescribeInstances",
+            "An error occurred (UnauthorizedException) when calling DescribeDBInstances",
+            "User is not authorized to perform: rds:DescribeDBInstances",
+            "Denied with an explicit deny in an identity-based policy",
+            "An error occurred (AuthFailure) when calling DescribeInstances",
+            "Access denied for rds:DescribeDBInstances",
+        ]
+        for msg in auth_messages:
+            with self.subTest(auth_message=msg):
+                perm = lambda_handler._resolve_check_failure_permission(
+                    "VPC-001",
+                    "vpcs",
+                    "us-east-1",
+                    f"Could not verify public workloads in default VPC because RDS discovery failed in us-east-1: {msg}",
+                    scanner_statuses=[
+                        {"key": "rds_instances", "region": "us-east-1", "status": "FAILED", "reason": msg}
+                    ],
+                    coverage_failures=[
+                        {
+                            "service": "RDS",
+                            "label": "RDS Databases",
+                            "region": "us-east-1",
+                            "reason": msg,
+                            "required_permission": "rds:DescribeDBInstances",
+                        }
+                    ],
+                )
+                self.assertEqual(perm, "rds:DescribeDBInstances")
+
+        non_auth_messages = [
+            "Collector exceeded scan time budget",
+            "An error occurred (ThrottlingException) when calling DescribeDBInstances: Rate exceeded",
+            "An error occurred (RequestLimitExceeded) when calling DescribeInstances",
+            "An error occurred (ServiceUnavailable) when calling DescribeDBInstances",
+            "An error occurred (InternalError) when calling DescribeDBInstances",
+            "Unexpected runtime error",
+            "",
+        ]
+        for msg in non_auth_messages:
+            with self.subTest(non_auth_message=msg):
+                perm_from_failures = lambda_handler._resolve_check_failure_permission(
+                    "VPC-001",
+                    "vpcs",
+                    "us-east-1",
+                    f"Could not verify public workloads in default VPC because RDS discovery failed in us-east-1: {msg}",
+                    scanner_statuses=[
+                        {"key": "rds_instances", "region": "us-east-1", "status": "FAILED", "reason": msg}
+                    ],
+                    coverage_failures=[
+                        {
+                            "service": "RDS",
+                            "label": "RDS Databases",
+                            "region": "us-east-1",
+                            "reason": msg,
+                            "required_permission": "rds:DescribeDBInstances",
+                        }
+                    ],
+                )
+                self.assertIsNone(perm_from_failures)
+
+                # Also verify scanner_statuses-only path (no coverage_failures entry) never invents IAM permission
+                perm_from_statuses = lambda_handler._resolve_check_failure_permission(
+                    "VPC-001",
+                    "vpcs",
+                    "us-east-1",
+                    f"Could not verify public workloads in default VPC because RDS discovery failed in us-east-1: {msg}",
+                    scanner_statuses=[
+                        {"key": "rds_instances", "region": "us-east-1", "status": "TIMED_OUT", "reason": msg}
+                    ],
+                    coverage_failures=[],
+                )
+                self.assertIsNone(perm_from_statuses)
 
 
 class TestDoctorScopeExplanation(unittest.TestCase):

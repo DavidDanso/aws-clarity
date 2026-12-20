@@ -143,8 +143,14 @@ export default function CoverageModal({
                     ))}
                     <p className="text-[10px] text-slate-300 leading-relaxed">
                       Affected regional services ({grp.services.length}): {grp.services.join(", ")} (
-                      {grp.collectorCount} regional collector{grp.collectorCount === 1 ? "" : "s"} could not run in{" "}
-                      <span className="font-mono">{grp.region}</span>). This does not indicate missing IAM permissions.
+                      {grp.collectorCount > 0
+                        ? `${grp.collectorCount} regional collector${grp.collectorCount === 1 ? "" : "s"} could not run`
+                        : ""}
+                      {grp.collectorCount > 0 && grp.blockedCheckCount > 0 ? " and " : ""}
+                      {grp.blockedCheckCount > 0
+                        ? `${grp.blockedCheckCount} dependent check${grp.blockedCheckCount === 1 ? "" : "s"} could not be verified`
+                        : ""}{" "}
+                      in <span className="font-mono">{grp.region}</span>). This does not indicate missing IAM permissions.
                     </p>
                   </div>
                 ))}
