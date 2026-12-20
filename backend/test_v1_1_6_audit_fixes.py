@@ -232,3 +232,247 @@ class TestF07FailureAttributionAndRequiredPermission(unittest.TestCase):
         self.assertTrue(rds_failures)
         self.assertEqual(rds_failures[0]["required_permission"], "rds:DescribeDBInstances")
 
+
+class TestF08IamGetLoginProfileAndMfa(unittest.TestCase):
+    """F-08: IAM-009 must call iam:GetLoginProfile to detect console passwords regardless of PasswordLastUsed."""
+
+    def _run_single_user_scan(
+        self,
+        *,
+        user_name: str = "alice",
+        password_last_used=None,
+        mfa_devices=None,
+        access_keys=None,
+        attached_policies=None,
+        login_profile_behavior="present",
+    ):
+        """Run a full run_local_scan() with a single IAM user and controlled GetLoginProfile behavior."""
+        mfa_devices = mfa_devices if mfa_devices is not None else []
+        access_keys = access_keys if access_keys is not None else []
+        attached_policies = attached_policies if attached_policies is not None else []
+
+        def _iam_client(_region):
+            c = MagicMock()
+            user_obj = {
+                "UserName": user_name,
+                "UserId": f"AIDA-{user_name.upper()}",
+                "Arn": f"arn:aws:iam::123456789012:user/{user_name}",
+                "Path": "/",
+                "CreateDate": datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc),
+            }
+            if password_last_used is not None:
+                user_obj["PasswordLastUsed"] = password_last_used
+
+            def _pag(op):
+                p = MagicMock()
+                if op == "list_roles":
+                    p.paginate.return_value = [{"Roles": []}]
+                elif op == "list_users":
+                    p.paginate.return_value = [{"Users": [user_obj]}]
+                elif op == "list_mfa_devices":
+                    p.paginate.return_value = [{"MFADevices": mfa_devices}]
+                elif op == "list_access_keys":
+                    p.paginate.return_value = [{"AccessKeyMetadata": access_keys}]
+                elif op == "list_attached_user_policies":
+                    p.paginate.return_value = [{"AttachedPolicies": attached_policies}]
+                elif op == "list_user_policies":
+                    p.paginate.return_value = [{"PolicyNames": []}]
+                return p
+
+            c.get_paginator.side_effect = _pag
+
+            if login_profile_behavior == "present":
+                c.get_login_profile.return_value = {
+                    "LoginProfile": {
+                        "UserName": user_name,
+                        "CreateDate": datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc),
+                    }
+                }
+            elif login_profile_behavior == "no_such_entity":
+                c.get_login_profile.side_effect = _client_error(
+                    "NoSuchEntity",
+                    f"Login Profile for User {user_name} cannot be found.",
+                    "GetLoginProfile",
+                )
+            elif login_profile_behavior == "access_denied":
+                c.get_login_profile.side_effect = _client_error(
+                    "AccessDenied",
+                    "User is not authorized to perform: iam:GetLoginProfile",
+                    "GetLoginProfile",
+                )
+            elif login_profile_behavior == "throttling":
+                c.get_login_profile.side_effect = _client_error(
+                    "ThrottlingException",
+                    "Rate exceeded",
+                    "GetLoginProfile",
+                )
+            elif login_profile_behavior == "timeout":
+                c.get_login_profile.side_effect = ReadTimeoutError(
+                    endpoint_url="https://iam.amazonaws.com/"
+                )
+            return c
+
+        sess = _make_clean_local_session({"iam": _iam_client})
+        return local_engine.run_local_scan(sess, regions=["us-east-1"], include_s3_checks=False)
+
+    def test_a_console_password_zero_mfa_never_signed_in_is_critical(self):
+        report = self._run_single_user_scan(
+            user_name="never-signed-in",
+            password_last_used=None,
+            mfa_devices=[],
+            login_profile_behavior="present",
+        )
+        user = report["resources"]["iam_users"][0]
+        self.assertEqual(user["status"], "CRITICAL")
+        self.assertIn("IAM-009", {i["rule_id"] for i in user["issues"]})
+        self.assertEqual(report["coverage"]["status"], "COMPLETE")
+        self.assertTrue(report["summary"]["health_score_available"])
+
+    def test_b_console_password_zero_mfa_signed_in_recently_is_critical(self):
+        report = self._run_single_user_scan(
+            user_name="recent-signin",
+            password_last_used=datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=2),
+            mfa_devices=[],
+            login_profile_behavior="present",
+        )
+        user = report["resources"]["iam_users"][0]
+        self.assertEqual(user["status"], "CRITICAL")
+        self.assertIn("IAM-009", {i["rule_id"] for i in user["issues"]})
+        self.assertEqual(report["coverage"]["status"], "COMPLETE")
+
+    def test_c_console_password_with_mfa_enabled_passes(self):
+        report = self._run_single_user_scan(
+            user_name="mfa-enabled",
+            password_last_used=None,
+            mfa_devices=[{"SerialNumber": "arn:aws:iam::123456789012:mfa/mfa-enabled"}],
+            login_profile_behavior="present",
+        )
+        user = report["resources"]["iam_users"][0]
+        self.assertEqual(user["status"], "HEALTHY")
+        self.assertNotIn("IAM-009", {i["rule_id"] for i in user["issues"]})
+        check_map = {c["rule_id"]: c["status"] for c in user["assessment"]["checks"]}
+        self.assertEqual(check_map["IAM-009"], "PASSED")
+
+    def test_d_no_console_password_access_key_only_passes_without_error(self):
+        report = self._run_single_user_scan(
+            user_name="ci-bot",
+            password_last_used=None,
+            mfa_devices=[],
+            access_keys=[
+                {
+                    "AccessKeyId": "AKIAIOSFODNN7EXAMPLE",
+                    "Status": "Active",
+                    "CreateDate": datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=10),
+                }
+            ],
+            login_profile_behavior="no_such_entity",
+        )
+        user = report["resources"]["iam_users"][0]
+        self.assertEqual(user["status"], "HEALTHY")
+        self.assertEqual(user["issues"], [])
+        self.assertEqual(user["raw"]["has_login_profile"], False)
+        check_map = {c["rule_id"]: c["status"] for c in user["assessment"]["checks"]}
+        self.assertEqual(check_map["IAM-009"], "PASSED")
+        self.assertEqual(report["coverage"]["status"], "COMPLETE")
+        self.assertTrue(report["summary"]["health_score_available"])
+
+    def test_e_access_denied_on_get_login_profile_is_incomplete_and_missing_permission(self):
+        report = self._run_single_user_scan(
+            user_name="denied-profile",
+            password_last_used=None,
+            mfa_devices=[],
+            login_profile_behavior="access_denied",
+        )
+        user = report["resources"]["iam_users"][0]
+        self.assertEqual(user["status"], "INCOMPLETE")
+        self.assertNotEqual(user["status"], "HEALTHY")
+        check_map = {c["rule_id"]: c["status"] for c in user["assessment"]["checks"]}
+        self.assertEqual(check_map["IAM-009"], "CHECK_FAILED")
+        self.assertEqual(report["coverage"]["status"], "INCOMPLETE")
+        self.assertFalse(report["summary"]["health_score_available"])
+        self.assertEqual(report["permission_checks"]["IAM"]["status"], "MISSING")
+        iam_failures = [f for f in report["coverage"]["failures"] if f["service"] == "IAM"]
+        self.assertTrue(any("iam:GetLoginProfile" in str(f.get("required_permission") or "") for f in iam_failures))
+
+    def test_f_throttling_on_get_login_profile_is_incomplete_and_not_missing_permission(self):
+        report = self._run_single_user_scan(
+            user_name="throttled-profile",
+            password_last_used=None,
+            mfa_devices=[],
+            login_profile_behavior="throttling",
+        )
+        user = report["resources"]["iam_users"][0]
+        self.assertEqual(user["status"], "INCOMPLETE")
+        self.assertNotEqual(user["status"], "HEALTHY")
+        check_map = {c["rule_id"]: c["status"] for c in user["assessment"]["checks"]}
+        self.assertEqual(check_map["IAM-009"], "CHECK_FAILED")
+        self.assertEqual(report["coverage"]["status"], "INCOMPLETE")
+        self.assertFalse(report["summary"]["health_score_available"])
+        self.assertEqual(report["permission_checks"]["IAM"]["status"], "UNAVAILABLE")
+        iam_failures = [f for f in report["coverage"]["failures"] if f["service"] == "IAM"]
+        self.assertTrue(iam_failures)
+        for fl in iam_failures:
+            self.assertIsNone(fl["required_permission"])
+
+    def test_g_timeout_on_get_login_profile_is_incomplete_and_not_missing_permission(self):
+        report = self._run_single_user_scan(
+            user_name="timeout-profile",
+            password_last_used=None,
+            mfa_devices=[],
+            login_profile_behavior="timeout",
+        )
+        user = report["resources"]["iam_users"][0]
+        self.assertEqual(user["status"], "INCOMPLETE")
+        self.assertNotEqual(user["status"], "HEALTHY")
+        check_map = {c["rule_id"]: c["status"] for c in user["assessment"]["checks"]}
+        self.assertEqual(check_map["IAM-009"], "CHECK_FAILED")
+        self.assertEqual(report["coverage"]["status"], "INCOMPLETE")
+        self.assertFalse(report["summary"]["health_score_available"])
+        self.assertEqual(report["permission_checks"]["IAM"]["status"], "UNAVAILABLE")
+        iam_failures = [f for f in report["coverage"]["failures"] if f["service"] == "IAM"]
+        self.assertTrue(iam_failures)
+        for fl in iam_failures:
+            self.assertIsNone(fl["required_permission"])
+
+    def test_allowlist_has_29_default_and_35_total_actions_including_get_login_profile(self):
+        default_actions = api_guard.get_allowed_iam_actions(include_s3=False)
+        all_actions = api_guard.get_allowed_iam_actions(include_s3=True)
+        self.assertEqual(len(default_actions), 29)
+        self.assertEqual(len(all_actions), 35)
+        self.assertIn("iam:GetLoginProfile", default_actions)
+        self.assertIn("iam:GetLoginProfile", all_actions)
+
+    def test_doctor_probes_get_login_profile_treats_no_such_entity_as_passed_and_access_denied_as_missing(self):
+        for behavior, expected_status in (
+            ("no_such_entity", "PASSED"),
+            ("access_denied", "MISSING"),
+        ):
+            with self.subTest(behavior=behavior):
+                def _iam_client(_region):
+                    c = MagicMock()
+                    c.list_roles.return_value = {"Roles": []}
+                    c.list_users.return_value = {"Users": [{"UserName": "alice"}]}
+                    c.list_mfa_devices.return_value = {"MFADevices": []}
+                    c.list_access_keys.return_value = {"AccessKeyMetadata": []}
+                    c.list_attached_user_policies.return_value = {"AttachedPolicies": []}
+                    c.list_user_policies.return_value = {"PolicyNames": []}
+                    if behavior == "no_such_entity":
+                        c.get_login_profile.side_effect = _client_error(
+                            "NoSuchEntity", "Login profile not found", "GetLoginProfile"
+                        )
+                    else:
+                        c.get_login_profile.side_effect = _client_error(
+                            "AccessDenied", "Not authorized for iam:GetLoginProfile", "GetLoginProfile"
+                        )
+                    return c
+
+                sess = _make_clean_local_session({"iam": _iam_client})
+                doc = local_engine.run_doctor(sess, include_s3_checks=False)
+                act = next(a for a in doc["action_checks"] if a["action"] == "iam:GetLoginProfile")
+                self.assertEqual(act["status"], expected_status)
+                if behavior == "access_denied":
+                    self.assertIn("iam:GetLoginProfile", doc["missing_actions"])
+                    self.assertEqual(doc["permission_checks"]["IAM"]["status"], "MISSING")
+
+
+

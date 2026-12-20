@@ -406,9 +406,9 @@ def _print_prescan_confirmation_and_prompt(
         else ", ".join(regions_arg)
     )
     scope_display = (
-        "10 AWS services / 34 allowlisted read-only actions (optional S3 ENABLED)"
+        "10 AWS services / 35 allowlisted read-only actions (optional S3 ENABLED)"
         if include_s3
-        else "9 AWS services / 28 allowlisted read-only actions (S3 skipped by default)"
+        else "9 AWS services / 29 allowlisted read-only actions (S3 skipped by default)"
     )
     charges_display = (
         "Potential small AWS S3 LIST ($0.005/1k) & GET ($0.0004/1k) request fees outside 12-mo S3 Free Tier"
@@ -930,7 +930,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_scan.set_defaults(func=cmd_scan)
 
     p_pol = sub.add_parser("policy", help="Print the exact least-privilege read-only IAM policy JSON")
-    p_pol.add_argument("--zero-cost-only", action="store_true", help="Emit only the 28 zero-request-charge actions (excluding S3)")
+    p_pol.add_argument("--zero-cost-only", action="store_true", help="Emit only the 29 zero-request-charge actions (excluding S3)")
     p_pol.add_argument("--output", "-o", help="Optional path to write the IAM policy JSON")
     p_pol.set_defaults(func=cmd_policy)
 

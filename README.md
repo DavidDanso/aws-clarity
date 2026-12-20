@@ -19,7 +19,7 @@ With **AWS Clarity Local-First**:
 - **Credentials stay with you:** Uses your local AWS CLI / IAM Identity Center (`aws sso login`) credentials. Never asks for permanent AWS access keys or vendor cross-account trust relationships.
 - **Inventory stays local:** The CLI talks directly to official AWS endpoints and writes `aws-clarity-report.json` locally (`0600`).
 - **Offline browser viewing:** The static website parses imported reports strictly in memory and enforces `Content-Security-Policy: connect-src 'none'` on production builds—no report uploads, no analytics, no central database.
-- **Cost-conscious by default:** Default scans run **9 zero-request-charge AWS control-plane services** (28 actions) and skip S3 (`SKIPPED_OPTIONAL`) unless you explicitly opt in (`--include-s3-checks`) after reviewing S3 API pricing.
+- **Cost-conscious by default:** Default scans run **9 zero-request-charge AWS control-plane services** (29 actions) and skip S3 (`SKIPPED_OPTIONAL`) unless you explicitly opt in (`--include-s3-checks`) after reviewing S3 API pricing.
 
 > **Current release:** The hardened **`v1.1.5`** local CLI scanner (read-only API allowlist, root-account block, pre-scan confirmation, symlink-safe atomic `0600` report writing, SHA-256 checksums, and GitHub Actions SLSA build provenance) is published on [GitHub Releases (`v1.1.5`)](https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.5). Avoid the older `v1.0.0` release, which predates these hardening controls. (`aws-clarity` is distributed via GitHub Releases and source checkout—not PyPI.)
 >
@@ -39,7 +39,7 @@ AWS Clarity is designed to be transparent about what it checks and what it does 
 - **CloudTrail Organizations & CloudTrail Lake:** Checks account-local trails via `DescribeTrails(includeShadowTrails=False)` and `GetTrailStatus`; does not detect AWS Organizations management-account trails or CloudTrail Lake Event Data Stores.
 - **Regional time budget:** Default scans enforce a 90-second total budget; timed-out or inaccessible regions mark coverage `INCOMPLETE` and withhold the health score (use `--regions` for large accounts).
 - **Heuristic `INFO` findings:** Seven rules (`EC2-001`, `NAT-002`, `S3-004`, `LAM-001`, `DDB-002`, `SNAP-001`, `CW-002`) are non-penalizing (`0` score impact) review notes for patterns that are often legitimate.
-- **Optional S3 AWS request fees:** Default scans use 28 free control-plane read APIs (`$0` AWS API fees). Opting in to S3 (`--include-s3-checks`) calls `s3:ListAllMyBuckets` plus 5 `GetBucket*` APIs per bucket, which may incur small AWS S3 LIST/GET request charges outside your 12-month S3 Free Tier.
+- **Optional S3 AWS request fees:** Default scans use 29 free control-plane read APIs (`$0` AWS API fees). Opting in to S3 (`--include-s3-checks`) calls `s3:ListAllMyBuckets` plus 5 `GetBucket*` APIs per bucket, which may incur small AWS S3 LIST/GET request charges outside your 12-month S3 Free Tier.
 - **What the health score does not mean:** The numeric score summarizes only AWS Clarity's supported v1 rules and available evidence—it is **not** a security certification, compliance audit, or guarantee of account security.
 
 ### Security Assurance and Limitations
@@ -112,7 +112,7 @@ Then open the deployed AWS Clarity dashboard at **https://dmydkbmdw1lzr.cloudfro
 | Document | Description |
 | --- | --- |
 | [Getting Started & Installation](./docs/GETTING_STARTED.md) | Local CLI install, AWS SSO/profile usage, `doctor`/`scan`/`policy`, Scan Diff, and team workflow |
-| [IAM Permissions](./docs/IAM_PERMISSIONS.md) | Exact 28 zero-cost default actions & 6 optional S3 actions (action-by-action purpose and cost) |
+| [IAM Permissions](./docs/IAM_PERMISSIONS.md) | Exact 29 zero-cost default actions & 6 optional S3 actions (action-by-action purpose and cost) |
 | [Supported Services & Rules](./docs/SUPPORTED_SERVICES_AND_RULES.md) | 10 AWS services, 17 resource types, 43 deterministic rules, health score formula, and limitations |
 | [Security & Privacy Architecture](./docs/SECURITY_AND_PRIVACY.md) | Network behaviour, CSP `connect-src 'none'`, import validation, sanitized sharing, and honest boundaries |
 | [Cost Transparency](./docs/COST_TRANSPARENCY.md) | Verified \$0 static hosting options & full customer-side AWS API pricing audit |

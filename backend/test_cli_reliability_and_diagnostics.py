@@ -46,7 +46,7 @@ def _make_full_mock_session(
     deny_ops: dict[tuple[str, str], str] | None = None,
     benign_s3_not_configured: bool = False,
 ):
-    """Build a deterministic mock boto3 session covering all 10 services and 34 actions."""
+    """Build a deterministic mock boto3 session covering all 10 services and 35 actions."""
     deny_ops = deny_ops or {}
     call_log: list[tuple[str, str, dict]] = []
 
@@ -119,6 +119,9 @@ def _make_full_mock_session(
     iam.list_users.side_effect = lambda **kw: (
         _maybe_raise("iam", "list_users", kw)
         or {"Users": [{"UserName": "RealDiscoveredUser"}] if with_resources else []}
+    )
+    iam.get_login_profile.side_effect = lambda **kw: (
+        _maybe_raise("iam", "get_login_profile", kw) or {"LoginProfile": {"UserName": kw.get("UserName")}}
     )
     iam.list_mfa_devices.side_effect = lambda **kw: (
         _maybe_raise("iam", "list_mfa_devices", kw) or {"MFADevices": []}
@@ -416,10 +419,10 @@ class TestDoctorActionAuditAndConsent(unittest.TestCase):
 
         expected_actions = [op.iam_action for op in api_guard.ALLOWED_AWS_OPERATIONS]
         actual_actions = [entry["action"] for entry in res["action_checks"]]
-        self.assertEqual(len(expected_actions), 34)
+        self.assertEqual(len(expected_actions), 35)
         self.assertEqual(actual_actions, expected_actions)
         self.assertEqual(res["status"], "OK")
-        self.assertEqual(res["summary"]["passed"], 34)
+        self.assertEqual(res["summary"]["passed"], 35)
         self.assertEqual(res["summary"]["missing"], 0)
         self.assertEqual(res["summary"]["not_tested"], 0)
         self.assertEqual(res["summary"]["skipped_optional"], 0)

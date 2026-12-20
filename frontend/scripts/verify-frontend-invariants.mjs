@@ -19,10 +19,10 @@ import { extractAccountIdFromArn } from "../src/utils/connectionStorage.js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const frontendRoot = path.resolve(__dirname, "..");
 
-// 1. IAM policy invariants: 28 default zero-cost actions + 6 optional S3 actions = 34 total
-assert.equal(DEFAULT_ZERO_COST_IAM_ACTIONS.length, 28, "Expected 28 zero-cost default IAM actions");
+// 1. IAM policy invariants: 29 default zero-cost actions + 6 optional S3 actions = 35 total
+assert.equal(DEFAULT_ZERO_COST_IAM_ACTIONS.length, 29, "Expected 29 zero-cost default IAM actions");
 assert.equal(OPTIONAL_S3_IAM_ACTIONS.length, 6, "Expected 6 optional S3 IAM actions");
-assert.equal(IAM_POLICY_ACTIONS.length, 34, "Expected 34 total IAM actions");
+assert.equal(IAM_POLICY_ACTIONS.length, 35, "Expected 35 total IAM actions");
 assert.ok(!IAM_POLICY_ACTIONS.includes("s3:ListBucket"), "s3:ListBucket must not be requested");
 assert.ok(!IAM_POLICY_ACTIONS.includes("s3:GetObject"), "s3:GetObject must not be requested");
 assert.ok(!IAM_POLICY_ACTIONS.includes("s3:GetBucketVersioning"), "Unused s3:GetBucketVersioning must not be requested");

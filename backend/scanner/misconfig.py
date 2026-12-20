@@ -373,9 +373,9 @@ RULE_METADATA = {
         "resource_type": "iam_user",
         "severity": "CRITICAL",
         "category": "Security Risk",
-        "what_it_checks": "Checks whether an IAM user with console sign-in activity or administrative access has MFA enabled.",
-        "what_found": "IAM user with console or privileged access has 0 MFA devices registered.",
-        "what_checked": "Inspected IAM ListUsers PasswordLastUsed, attached policies, and ListMFADevices.",
+        "what_it_checks": "Checks whether an IAM user with a console password login profile (iam:GetLoginProfile) or administrative access has MFA enabled.",
+        "what_found": "IAM user with console password or privileged access has 0 MFA devices registered.",
+        "what_checked": "Inspected IAM GetLoginProfile, ListUsers PasswordLastUsed, attached policies, and ListMFADevices.",
     },
     "IAM-010": {
         "name": "Long-Lived Active IAM Access Key (>90 Days)",
@@ -784,6 +784,14 @@ def _missing_rule_fields(raw: dict, rule_id: str) -> list[str]:
         if not raw.get("runtime"):
             return ["runtime"]
         return []
+
+    if rule_id == "IAM-009":
+        missing = []
+        if "mfa_devices_count" not in raw or raw["mfa_devices_count"] is None:
+            missing.append("mfa_devices_count")
+        if "has_login_profile" in raw and raw["has_login_profile"] is None:
+            missing.append("has_login_profile")
+        return missing
 
     return [
         field
@@ -1797,8 +1805,22 @@ def evaluate(
                             ):
                                 has_admin_inline = True
 
-                # IAM-009: Console user or admin user without MFA
-                if mfa_count == 0 and (raw.get("password_last_used") is not None or has_admin_policy or has_admin_inline):
+                # IAM-009: Console user (via GetLoginProfile) or direct admin user without MFA
+                has_login_profile = raw.get("has_login_profile")
+                has_console_access = (
+                    has_login_profile is True
+                    or (has_login_profile is not False and raw.get("password_last_used") is not None)
+                )
+                if mfa_count == 0 and (has_console_access or has_admin_policy or has_admin_inline):
+                    console_evidence = (
+                        str(raw.get("password_last_used"))
+                        if raw.get("password_last_used") is not None
+                        else (
+                            "Console password enabled (never signed in)"
+                            if has_login_profile is True
+                            else "Admin privileges"
+                        )
+                    )
                     issues.append(_issue(
                         rule_id="IAM-009",
                         severity="CRITICAL",
@@ -1807,7 +1829,7 @@ def evaluate(
                         evidence={
                             "User": user_name,
                             "MFADevices": "0",
-                            "ConsoleActivity": str(raw.get("password_last_used") or "Admin privileges"),
+                            "ConsoleActivity": console_evidence,
                         },
                         fix="Open IAM → Users → Select User → Security credentials → Assign MFA device (hardware key or authenticator app). For non-human automation users, migrate to short-lived IAM roles.",
                         verify="Confirm at least one MFA device is active for this user, then re-scan in AWS Clarity.",

@@ -30,10 +30,10 @@ Users need only a workstation with Python 3.10+, AWS CLI v2, and their existing 
 
 ### Default Scan (9 Services — \$0 AWS API Request Pricing)
 
-The default `aws-clarity scan` runs only **28 AWS control-plane read actions** that carry **\$0 per-request AWS API charges**:
+The default `aws-clarity scan` runs only **29 AWS control-plane read actions** that carry **\$0 per-request AWS API charges**:
 - `sts:GetCallerIdentity` *(plus `sts:AssumeRole` only when `--role-arn` is explicitly passed)*
 - `ec2:DescribeRegions`, `DescribeInstances`, `DescribeAddresses`, `DescribeSecurityGroups`, `DescribeVpcs`, `DescribeInternetGateways`, `DescribeNatGateways`, `DescribeVolumes`, `DescribeSnapshots`
-- `iam:ListRoles`, `ListRolePolicies`, `GetRolePolicy`, `ListAttachedRolePolicies`, `ListUsers`, `ListMFADevices`, `ListAccessKeys`, `ListAttachedUserPolicies`, `ListUserPolicies`, `GetUserPolicy`
+- `iam:ListRoles`, `ListRolePolicies`, `GetRolePolicy`, `ListAttachedRolePolicies`, `ListUsers`, `GetLoginProfile`, `ListMFADevices`, `ListAccessKeys`, `ListAttachedUserPolicies`, `ListUserPolicies`, `GetUserPolicy` *(AWS IAM is a core account feature provided at no additional charge; `iam:GetLoginProfile` carries \$0 incremental per-request fees — verified 2026-12-20)*
 - `lambda:ListFunctions`
 - `rds:DescribeDBInstances`
 - `dynamodb:ListTables`, `DescribeTable`
@@ -53,8 +53,9 @@ AWS S3 standard list pricing *(verified 2026-12-02)* bills S3 Standard `LIST`/`P
 
 ---
 
-## 3. Pricing Sources (Verified 2026-12-02)
+## 3. Pricing Sources (Verified 2026-12-20)
 
+- **AWS IAM Pricing / FAQs (No Additional Charge for Standard IAM APIs including `GetLoginProfile`):** https://aws.amazon.com/iam/faqs/
 - **Amazon CloudFront Pricing (Always-Free Tier & Pay-As-You-Go):** https://aws.amazon.com/cloudfront/pricing/
 - **Amazon S3 Pricing (Standard Requests & Free Tier):** https://aws.amazon.com/s3/pricing/
 - **GitHub Pages Usage Limits:** https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits

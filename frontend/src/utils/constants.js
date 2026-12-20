@@ -134,7 +134,7 @@ export const SERVICE_COVERAGE_MATRIX = [
   },
 ];
 
-// Default zero-request-charge AWS control-plane actions (9 services, 28 actions)
+// Default zero-request-charge AWS control-plane actions (9 services, 29 actions)
 export const DEFAULT_ZERO_COST_IAM_ACTIONS = [
   "sts:GetCallerIdentity",
   "ec2:DescribeRegions",
@@ -151,6 +151,7 @@ export const DEFAULT_ZERO_COST_IAM_ACTIONS = [
   "iam:GetRolePolicy",
   "iam:ListAttachedRolePolicies",
   "iam:ListUsers",
+  "iam:GetLoginProfile",
   "iam:ListMFADevices",
   "iam:ListAccessKeys",
   "iam:ListAttachedUserPolicies",
@@ -176,7 +177,7 @@ export const OPTIONAL_S3_IAM_ACTIONS = [
   "s3:GetBucketPublicAccessBlock",
 ];
 
-// Single source of truth: exact 34 least-privilege read-only IAM actions (matches infra/aws-clarity-readonly-role.yaml & local_engine.py 1:1).
+// Single source of truth: exact 35 least-privilege read-only IAM actions (matches infra/aws-clarity-readonly-role.yaml & local_engine.py 1:1).
 export const IAM_POLICY_ACTIONS = [
   "sts:GetCallerIdentity",
   "ec2:DescribeRegions",
@@ -199,6 +200,7 @@ export const IAM_POLICY_ACTIONS = [
   "iam:GetRolePolicy",
   "iam:ListAttachedRolePolicies",
   "iam:ListUsers",
+  "iam:GetLoginProfile",
   "iam:ListMFADevices",
   "iam:ListAccessKeys",
   "iam:ListAttachedUserPolicies",
@@ -261,13 +263,14 @@ export const PERMISSION_PREVIEW_GROUPS = [
     service: "IAM",
     optional: false,
     costNote: "Free AWS IAM API calls",
-    summary: "Lists roles, users, attached/inline policy documents, MFA device presence, and access key age (Access Key IDs are masked in reports; never reads secret access keys, session tokens, or IAM passwords).",
+    summary: "Lists roles, users, console login-profile presence, attached/inline policy documents, MFA device presence, and access key age (Access Key IDs are masked in reports; never reads secret access keys, session tokens, or IAM passwords).",
     actions: [
       "iam:ListRoles",
       "iam:ListRolePolicies",
       "iam:GetRolePolicy",
       "iam:ListAttachedRolePolicies",
       "iam:ListUsers",
+      "iam:GetLoginProfile",
       "iam:ListMFADevices",
       "iam:ListAccessKeys",
       "iam:ListAttachedUserPolicies",

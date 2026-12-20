@@ -23,8 +23,8 @@ class TestLocalFirstScannerAndCLI(unittest.TestCase):
         default_actions = default_policy["Statement"][0]["Action"]
         full_actions = full_policy["Statement"][0]["Action"]
 
-        self.assertEqual(len(default_actions), 28)
-        self.assertEqual(len(full_actions), 34)
+        self.assertEqual(len(default_actions), 29)
+        self.assertEqual(len(full_actions), 35)
         self.assertFalse(any(a.startswith("s3:") for a in default_actions))
         self.assertNotIn("s3:ListBucket", full_actions)
         self.assertNotIn("s3:GetObject", full_actions)
@@ -180,8 +180,8 @@ class TestLocalFirstScannerAndCLI(unittest.TestCase):
             self.assertEqual(aws_clarity_cli.main(["policy", "--zero-cost-only"]), 0)
         with redirect_stdout(out_full):
             self.assertEqual(aws_clarity_cli.main(["policy"]), 0)
-        self.assertEqual(len(json.loads(out_default.getvalue())["Statement"][0]["Action"]), 28)
-        self.assertEqual(len(json.loads(out_full.getvalue())["Statement"][0]["Action"]), 34)
+        self.assertEqual(len(json.loads(out_default.getvalue())["Statement"][0]["Action"]), 29)
+        self.assertEqual(len(json.loads(out_full.getvalue())["Statement"][0]["Action"]), 35)
 
 
 if __name__ == "__main__":

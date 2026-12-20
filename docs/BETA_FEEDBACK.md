@@ -9,7 +9,7 @@ Thank you for trying **AWS Clarity `v1.1.5`** during our **open, self-selected p
 
 > **Account Choice, Scope & Operational Safety Reminder:**
 > - **Account choice:** You may test any **commercial AWS account (`arn:aws:...`)** you own or are explicitly authorized to assess (personal, development, staging, startup, production, or authorized company accounts). A sandbox account is recommended for first-time users, but is **not mandatory**.
-> - **Scope & permissions:** AWS Clarity supports **10 AWS services overall**—**9 default service groups** assessed by default (**28 default read-only IAM actions**, zero request charges) plus **S3 as the optional tenth service** (**6 optional S3 metadata actions**, disabled by default; **34 total IAM actions** when explicitly enabled with `--include-s3-checks`; **no S3 object-content access**).
+> - **Scope & permissions:** AWS Clarity supports **10 AWS services overall**—**9 default service groups** assessed by default (**29 default read-only IAM actions**, zero request charges) plus **S3 as the optional tenth service** (**6 optional S3 metadata actions**, disabled by default; **35 total IAM actions** when explicitly enabled with `--include-s3-checks`; **no S3 object-content access**).
 > - **Read-only ≠ zero operational risk:** Real AWS API calls can still encounter **throttling or service-side limits**. Coverage depends on granted permissions, supported services, account configuration, and selected regions; incomplete coverage is disclosed honestly (`INCOMPLETE`, health score withheld). AWS Clarity is **not** an exhaustive audit, penetration test, or compliance certification.
 > - **Local-first & zero telemetry:** The CLI runs locally, the static website parses imported JSON strictly in browser memory (`CSP connect-src 'none'`), and there are no report uploads or telemetry.
 
@@ -47,7 +47,7 @@ Please evaluate AWS Clarity across all 10 areas below. Short, direct answers (in
 - Did `aws-clarity scan` discover the expected resources across your targeted region(s)?
 - Was the pre-scan confirmation prompt clear and appropriately detailed?
 - Did you hit any timeouts, unexpected errors, or confusing progress output?
-- Did you test default scanning (9 default service groups, 28 default read-only actions, S3 skipped as `SKIPPED_OPTIONAL`) only, or also explicitly enable optional S3 metadata checks (`--include-s3-checks`, 6 additional S3 actions / 34 total)?
+- Did you test default scanning (9 default service groups, 29 default read-only actions, S3 skipped as `SKIPPED_OPTIONAL`) only, or also explicitly enable optional S3 metadata checks (`--include-s3-checks`, 6 additional S3 actions / 35 total)?
 
 ### 5. Findings
 - Were the reported findings (`CRITICAL`, `WARNING`, `UNUSED`, `INFO`) accurate and useful for your account?
@@ -68,7 +68,7 @@ Please evaluate AWS Clarity across all 10 areas below. Short, direct answers (in
 
 ### 8. Trust & Privacy
 - Did you clearly understand what stays strictly local on your computer/browser and what is never transmitted?
-- Did the read-only permission model (28 default read-only actions across 9 default service groups + 6 optional S3 metadata actions disabled by default = 34 total when enabled, zero S3 object-content access), optional S3 cost disclosures, operational-risk disclosures (throttling / coverage limits), and `connect-src 'none'` CSP give you sufficient confidence (or what felt missing)?
+- Did the read-only permission model (29 default read-only actions across 9 default service groups + 6 optional S3 metadata actions disabled by default = 35 total when enabled, zero S3 object-content access), optional S3 cost disclosures, operational-risk disclosures (throttling / coverage limits), and `connect-src 'none'` CSP give you sufficient confidence (or what felt missing)?
 
 ### 9. Usability
 - What was confusing, unnecessary, broken, clipped/awkward on your screen size, or missing?

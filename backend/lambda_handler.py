@@ -164,7 +164,7 @@ SCANNER_METADATA = {
     "nat_gateways": {"service": "VPC", "label": "NAT Gateways", "permission": "ec2:DescribeNatGateways", "capability": "Outbound routing & ongoing spend risk"},
     "s3_buckets": {"service": "S3", "label": "S3 Buckets", "permission": "s3:ListAllMyBuckets, s3:GetBucketLocation, s3:GetBucketPolicyStatus, s3:GetBucketAcl, s3:GetEncryptionConfiguration, s3:GetBucketPublicAccessBlock", "capability": "S3 buckets & public exposure"},
     "iam_roles": {"service": "IAM", "label": "IAM Roles", "permission": "iam:ListRoles, iam:ListRolePolicies, iam:GetRolePolicy, iam:ListAttachedRolePolicies", "capability": "IAM roles, policies & trust relationships"},
-    "iam_users": {"service": "IAM", "label": "IAM Users", "permission": "iam:ListUsers, iam:ListMFADevices, iam:ListAccessKeys, iam:ListAttachedUserPolicies, iam:ListUserPolicies, iam:GetUserPolicy", "capability": "IAM users, MFA & access key age"},
+    "iam_users": {"service": "IAM", "label": "IAM Users", "permission": "iam:ListUsers, iam:GetLoginProfile, iam:ListMFADevices, iam:ListAccessKeys, iam:ListAttachedUserPolicies, iam:ListUserPolicies, iam:GetUserPolicy", "capability": "IAM users, console login profiles, MFA & access key age"},
     "lambda_functions": {"service": "Lambda", "label": "Lambda Functions", "permission": "lambda:ListFunctions", "capability": "Serverless functions & runtimes"},
     "rds_instances": {"service": "RDS", "label": "RDS Databases", "permission": "rds:DescribeDBInstances", "capability": "Relational databases"},
     "dynamodb_tables": {"service": "DynamoDB", "label": "DynamoDB Tables", "permission": "dynamodb:ListTables, dynamodb:DescribeTable", "capability": "NoSQL tables & provisioned capacity"},
@@ -710,6 +710,8 @@ def _resolve_check_failure_permission(
 
     if not _is_authorization_denial_message(reason):
         return None
+    if rule_id == "IAM-009" and "getloginprofile" in (reason or "").lower():
+        return "iam:GetLoginProfile"
     return SCANNER_METADATA.get(resource_key, {}).get("permission") or None
 
 

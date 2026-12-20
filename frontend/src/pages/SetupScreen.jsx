@@ -1263,7 +1263,7 @@ export default function SetupScreen({
                 <div className="ob-rule-y">
                   <InlineDisclosure
                     title="See exact resources and permissions"
-                    subtitle="Resource types for all 9 default services, 28 IAM actions, S3 exclusion, and policy JSON"
+                    subtitle="Resource types for all 9 default services, 29 IAM actions, S3 exclusion, and policy JSON"
                     isOpen={Boolean(openPanels["iam-details"])}
                     onToggle={() => togglePanel("iam-details")}
                   >

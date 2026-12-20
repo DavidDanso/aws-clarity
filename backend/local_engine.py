@@ -399,7 +399,7 @@ def _minimize_report_resources_post_eval(resources: dict) -> None:
 
 
 # Explicit audit matrix mapping all 10 supported AWS services to their exact IAM actions
-# (27 service-level default actions + 1 STS identity action = 28 default, plus 6 optional S3 = 34 total).
+# (28 service-level default actions + 1 STS identity action = 29 default, plus 6 optional S3 = 35 total).
 DOCTOR_SERVICE_ACTION_MATRIX: dict[str, tuple[str, ...]] = {
     "EC2": (
         "ec2:DescribeRegions",
@@ -426,6 +426,7 @@ DOCTOR_SERVICE_ACTION_MATRIX: dict[str, tuple[str, ...]] = {
         "iam:GetRolePolicy",
         "iam:ListAttachedRolePolicies",
         "iam:ListUsers",
+        "iam:GetLoginProfile",
         "iam:ListMFADevices",
         "iam:ListAccessKeys",
         "iam:ListAttachedUserPolicies",
@@ -985,6 +986,13 @@ def _probe_service_actions(
                         break
 
         if user_name:
+            res_login_profile, _ = _probe_single_action(
+                "iam:GetLoginProfile",
+                lambda: iam_client.get_login_profile(UserName=user_name),
+                service="IAM",
+                resource_dependent=True,
+                benign_error_codes=frozenset({"NoSuchEntity"}),
+            )
             res_mfa, _ = _probe_single_action(
                 "iam:ListMFADevices",
                 lambda: iam_client.list_mfa_devices(UserName=user_name, MaxItems=1),
@@ -1035,6 +1043,7 @@ def _probe_service_actions(
                 if res_users["status"] != "PASSED"
                 else "No IAM users found in account; cannot test user-dependent IAM actions without inventing a username."
             )
+            res_login_profile = _not_tested_action("IAM", "iam:GetLoginProfile", no_user_reason)
             res_mfa = _not_tested_action("IAM", "iam:ListMFADevices", no_user_reason)
             res_keys = _not_tested_action("IAM", "iam:ListAccessKeys", no_user_reason)
             res_att_user_pols = _not_tested_action("IAM", "iam:ListAttachedUserPolicies", no_user_reason)
@@ -1047,6 +1056,7 @@ def _probe_service_actions(
             res_get_role_pol,
             res_att_role_pols,
             res_users,
+            res_login_profile,
             res_mfa,
             res_keys,
             res_att_user_pols,
@@ -1134,7 +1144,7 @@ def run_doctor(
 ) -> dict:
     """Verify active AWS identity, enabled regions, and read-only IAM actions truthfully.
 
-    Probes every safe resource-independent action across the 28 default actions (plus 6
+    Probes every safe resource-independent action across the 29 default actions (plus 6
     optional S3 actions only when `include_s3_checks=True` and `confirm_s3_request_costs=True`).
     Reuses real resource identifiers discovered by preceding read-only calls to test
     resource-dependent actions without inventing identifiers; actions that cannot be tested

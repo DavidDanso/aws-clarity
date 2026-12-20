@@ -438,7 +438,7 @@ class TestCliCommandFileWriteSecurity(unittest.TestCase):
             self.assertEqual(rc, 0)
             with open(pol_path, encoding="utf-8") as fh:
                 doc = json.loads(fh.read())
-            self.assertEqual(len(doc["Statement"][0]["Action"]), 28)
+            self.assertEqual(len(doc["Statement"][0]["Action"]), 29)
             if os.name == "posix":
                 self.assertEqual(stat.S_IMODE(os.stat(pol_path).st_mode), 0o600)
 
