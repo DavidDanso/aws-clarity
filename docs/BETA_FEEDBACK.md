@@ -1,6 +1,6 @@
-# AWS Clarity — Open Public Beta Feedback & Evaluation Guide (`v1.1.5`)
+# AWS Clarity — Open Public Beta Feedback & Evaluation Guide (`v1.1.6`)
 
-Thank you for trying **AWS Clarity `v1.1.5`** during our **open, self-selected public beta**. Participation and feedback are completely voluntary—and honest, critical feedback is welcome even if you only explored the Live Demo or ran into a blocker during installation, authentication, or scanning.
+Thank you for trying **AWS Clarity `v1.1.6`** during our **open, self-selected public beta**. Participation and feedback are completely voluntary—and honest, critical feedback is welcome even if you only explored the Live Demo or ran into a blocker during installation, authentication, or scanning.
 
 - **Open Beta Tester Guide:** [docs/BETA_TESTER_GUIDE.md](./BETA_TESTER_GUIDE.md)
 - **Open Beta Operations Plan:** [docs/BETA_OPERATIONS_PLAN.md](./BETA_OPERATIONS_PLAN.md)
@@ -32,7 +32,7 @@ Before sharing any feedback, logs, or screenshots, **remove all sensitive accoun
 Please evaluate AWS Clarity across all 10 areas below. Short, direct answers (including what broke or felt confusing) are far more valuable than polite summaries.
 
 ### 1. Installation
-- Could you download, verify (`SHA256SUMS.txt` / `gh attestation verify`), and install `v1.1.5` smoothly on your OS (`macOS` / `Linux` / `Windows`)?
+- Could you download, verify (`SHA256SUMS.txt` / `gh attestation verify`), and install `v1.1.6` smoothly on your OS (`macOS` / `Linux` / `Windows`)?
 - Which method did you use (`venv` + wheel, `pipx` + wheel, or source checkout)? Did any step fail or feel unnecessarily complex?
 
 ### 2. Authentication
@@ -84,12 +84,12 @@ Please evaluate AWS Clarity across all 10 areas below. Short, direct answers (in
 You can return this completed template directly to the maintainer or open a sanitized [GitHub Issue](https://github.com/DavidDanso/aws-clarity/issues/new?template=feature_request.md):
 
 ```markdown
-## AWS Clarity v1.1.5 Beta Feedback (Sanitized)
+## AWS Clarity v1.1.6 Beta Feedback (Sanitized)
 
 **Environment (no secrets or full account IDs):**
 - OS & shell: (e.g., macOS 15 zsh / Ubuntu 24.04 bash / Windows 11 PowerShell)
 - Python version: (e.g., 3.12.x)
-- Install method: (venv + v1.1.5 wheel / pipx + wheel / source)
+- Install method: (venv + v1.1.6 wheel / pipx + wheel / source)
 - Auth method: (AWS SSO profile / IAM user profile / --role-arn / MFA profile / Demo only)
 - Account type: (Personal / Sandbox / Dev / Staging / Startup / Production / Authorized company account / Demo only)
 - Scope tested: (e.g., single region / all enabled regions / optional S3 checks yes/no)
@@ -134,7 +134,7 @@ Because AWS Clarity enforces zero telemetry and zero analytics, open-beta progre
 | 3 | Production website visits | `Unknown` | `0` | Voluntary reports only (no website analytics added) |
 | 4 | Live Demo usage | `Not attempted` | `0` | Voluntary feedback only |
 | 5 | CLI installation attempts | `Not attempted` | `0` | Voluntary feedback / GitHub issues |
-| 6 | Successful installations (`v1.1.5`) | `Not attempted` | `0` | Voluntary feedback confirming `v1.1.5` install |
+| 6 | Successful installations (`v1.1.6`) | `Not attempted` | `0` | Voluntary feedback confirming `v1.1.6` install |
 | 7 | Authentication attempts & outcomes | `Not attempted` | `0` | Voluntary feedback / issues (profile/SSO vs. `--role-arn` vs. MFA) |
 | 8 | Completed assessments | `Not attempted` | `0` | Voluntary feedback confirming completed local scan |
 | 9 | Successful report imports | `Not attempted` | `0` | Voluntary feedback confirming browser import |

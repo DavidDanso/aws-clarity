@@ -1,7 +1,7 @@
-# AWS Clarity — Stage 5.1 Open Public Beta Operations Plan (`v1.1.5`)
+# AWS Clarity — Stage 5.1 Open Public Beta Operations Plan (`v1.1.6`)
 
 **Production Website & Live Demo:** [https://dmydkbmdw1lzr.cloudfront.net](https://dmydkbmdw1lzr.cloudfront.net)  
-**Published Scanner Release (`v1.1.5`):** [https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.5](https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.5)  
+**Published Scanner Release (`v1.1.6`):** [https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.6](https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.6)  
 **Open Beta Tester Guide:** [docs/BETA_TESTER_GUIDE.md](./BETA_TESTER_GUIDE.md)  
 **Open Beta Feedback Guide:** [docs/BETA_FEEDBACK.md](./BETA_FEEDBACK.md)  
 **Exact Read-Only IAM Policy:** [docs/IAM_PERMISSIONS.md](./IAM_PERMISSIONS.md)  
@@ -25,7 +25,7 @@ AWS Clarity's beta is an **open, self-selected public beta** recruited through L
 4. Review the security, privacy, permission, and limitation disclosures.
 5. Decide independently whether to test the scanner.
 6. Select a commercial AWS account they own or are explicitly authorized to assess.
-7. Download, verify (`SHA256SUMS.txt` / optional `gh attestation verify`), and run the published `v1.1.5` CLI locally.
+7. Download, verify (`SHA256SUMS.txt` / optional `gh attestation verify`), and run the published `v1.1.6` CLI locally.
 8. Import the local `aws-clarity-report.json` file into the browser dashboard.
 9. Optionally submit sanitized feedback or bug reports without sharing raw reports.
 
@@ -44,7 +44,7 @@ Participants may test AWS Clarity against **any standard commercial AWS account 
 
 **Recommended starting point (not mandatory):** A sandbox or non-production account is a sensible first test for practitioners unfamiliar with AWS Clarity, but sandbox accounts are **not** mandatory and production accounts are **not** unsupported.
 
-**Supported AWS partition:** Standard **commercial AWS (`aws`, `arn:aws:...`) only**. AWS GovCloud (`aws-us-gov`), AWS China (`aws-cn`), and isolated partitions (`aws-iso`, `aws-eusc`) are unsupported in `v1.1.5` and are rejected before scanning.
+**Supported AWS partition:** Standard **commercial AWS (`aws`, `arn:aws:...`) only**. AWS GovCloud (`aws-us-gov`), AWS China (`aws-cn`), and isolated partitions (`aws-iso`, `aws-eusc`) are unsupported in `v1.1.6` and are rejected before scanning.
 
 ### Transparent Operational & Assurance Limitations
 Read-only design reduces risk, but **read-only does not mean zero operational risk**:
@@ -58,10 +58,10 @@ Read-only design reduces risk, but **read-only does not mean zero operational ri
 
 ## 3. Verifiable Trust Model & User Control
 
-Every beta communication and onboarding page must accurately reflect the verified `v1.1.5` implementation without making stronger claims than the code proves.
+Every beta communication and onboarding page must accurately reflect the verified `v1.1.6` implementation without making stronger claims than the code proves.
 
 ### Execution & Data Privacy
-- **Local CLI execution:** The Python CLI (`aws-clarity` `v1.1.5`) runs directly on the participant's machine and connects only to official AWS service endpoints.
+- **Local CLI execution:** The Python CLI (`aws-clarity` `v1.1.6`) runs directly on the participant's machine and connects only to official AWS service endpoints.
 - **Local JSON report:** Writes `aws-clarity-report.json` locally (`0600` permissions on POSIX systems, symlink-safe atomic writes).
 - **In-memory browser dashboard:** The static website parses imported JSON strictly in browser memory with `Content-Security-Policy: ... connect-src 'none'`.
 - **Zero backend, uploads, or telemetry:** There is no backend report-processing service, no report upload, no central database, and no analytics or telemetry.
@@ -132,7 +132,7 @@ Every metric uses the explicit five-state classification: **`Not attempted`**, *
 | 3 | Production website visits | `Unknown` | `0` | Only if voluntarily reported (or aggregate non-PII hosting totals if checked without adding tracking) |
 | 4 | Live Demo usage | `Not attempted` | `0` | Voluntary participant feedback only |
 | 5 | CLI installation attempts | `Not attempted` | `0` | Voluntary feedback / GitHub issues (including install failures) |
-| 6 | Successful CLI installations (`v1.1.5`) | `Not attempted` | `0` | Voluntary feedback confirming `v1.1.5` install |
+| 6 | Successful CLI installations (`v1.1.6`) | `Not attempted` | `0` | Voluntary feedback confirming `v1.1.6` install |
 | 7 | Authentication attempts & outcomes | `Not attempted` | `0` | Voluntary feedback / issues (track profile/SSO vs. `--role-arn` vs. MFA; completed vs. blocked) |
 | 8 | Completed assessments (`aws-clarity scan`) | `Not attempted` | `0` | Voluntary feedback confirming completed local scan |
 | 9 | Successful local report imports | `Not attempted` | `0` | Voluntary feedback confirming browser import |
