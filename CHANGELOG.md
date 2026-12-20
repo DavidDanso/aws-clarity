@@ -3,6 +3,26 @@
 All notable changes to AWS Clarity are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.1.5] — 2026-12-20
+
+### VPC-001 Cross-Service Dependency Classification
+- Preserved the actual failing upstream service (`EC2` and/or `RDS`) and underlying error reason when `VPC-001` cannot verify public workloads in a default VPC (`backend/scanner/misconfig.py`), instead of collapsing failures to a generic message.
+- Added shared failure-permission and service-permission derivation helpers (`backend/lambda_handler.py`, `backend/local_engine.py`) so `VPC-001` never attributes cross-service dependency failures to `ec2:DescribeVpcs` (which already succeeded to discover the default VPC).
+- Propagated an upstream IAM action (`ec2:DescribeInstances` and/or `rds:DescribeDBInstances`) on `VPC-001` **only** when the underlying error explicitly indicates an authorization denial (`AccessDenied` / `AccessDeniedException`, `Access denied`, `UnauthorizedOperation` / `Client.UnauthorizedOperation`, `UnauthorizedException`, `not authorized`, `explicit deny`, `AuthFailure`).
+- Ensured connectivity timeouts, AWS API throttling (`ThrottlingException`, `RequestLimitExceeded`), scanner time-budget exhaustion (`Collector exceeded scan time budget`), and temporary service errors leave `VPC-001` `required_permission` as `null` (`None`) and `permission_checks["VPC"]["status"]` as `UNAVAILABLE` while preserving genuine EC2 and RDS authorization-denial reporting.
+
+### Coverage Dashboard & Report Compatibility
+- Updated frontend coverage failure grouping and modal rendering (`frontend/src/utils/coverageSummary.js`, `frontend/src/components/CoverageModal.jsx`) to group connectivity-blocked `VPC-001` checks alongside same-region upstream collection failures under **Regional Connectivity Issues** (`N dependent check(s) could not be verified`), suppress stale `ec2:DescribeVpcs` permission labels, and preserve backwards-compatible handling when importing older `v1.1.4` / `v1.1.3` reports.
+- Aligned frontend `PERMISSION_DENIED_PATTERN` with backend authorization-denial patterns without altering IAM permissions (28 default + 6 optional S3 disabled by default), the 43 deterministic rules, the `aws-clarity-report/v1` schema, or the local-first `connect-src 'none'` privacy architecture.
+- *(Note: This release improves how AWS Clarity classifies and displays cross-service dependency failures; it does not alter underlying AWS regional network connectivity or expand service/rule coverage.)*
+
+### Test & Maintenance Improvements
+- Added backend and frontend regression tests (`backend/test_regional_coverage_diagnostics.py`, `frontend/scripts/verify-phase2-correctness.mjs`) covering connectivity timeouts, genuine EC2/RDS authorization denials, scanner time-budget exhaustion, throttling/service errors, mixed failures, and healthy/violated default VPC evaluation.
+- Updated the Phase 5 browser test's synthetic fixtures (`frontend/scripts/verify-phase5-browser.mjs`) to include canonical `coverage.service_summary` entries derived from `SERVICE_COVERAGE_MATRIX`, resolving the pre-existing fixture failure without weakening `validateServiceCoverageMetadata` or any report validation checks.
+- Updated transitive frontend dev dependency `semver` (`6.3.1` → `6.3.2`) in `frontend/package-lock.json` to resolve `GHSA-rfgr-cjwv-66j6` (`npm audit`: 0 vulnerabilities).
+
+---
+
 ## [1.1.4] — 2026-12-15
 
 ### Botocore Endpoint Timeout Classification & Coverage Accuracy
