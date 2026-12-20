@@ -16,6 +16,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { SERVICE_COVERAGE_MATRIX } from "../src/utils/constants.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const frontendRoot = path.resolve(__dirname, "..");
@@ -87,6 +88,21 @@ function startStaticDistServer(rootDir) {
   });
 }
 
+function buildServiceSummary(overrides = {}) {
+  return SERVICE_COVERAGE_MATRIX.map((meta) => {
+    const isOptionalSkipped = meta.service === "S3";
+    const override = overrides[meta.service] || {};
+    return {
+      service: meta.service,
+      scope: meta.scope,
+      status: override.status ?? (isOptionalSkipped ? "SKIPPED_OPTIONAL" : "COMPLETE"),
+      resource_count: override.resource_count ?? 0,
+      failure_count: override.failure_count ?? 0,
+      resource_types: meta.resources.map((label) => ({ label })),
+    };
+  });
+}
+
 function buildFixtures(tmpDir) {
   const emptyComplete = path.join(tmpDir, "empty-complete.json");
   const emptyIncomplete = path.join(tmpDir, "empty-incomplete.json");
@@ -106,7 +122,7 @@ function buildFixtures(tmpDir) {
       partial: false,
       summary: { total_resources: 0, critical_issues: 0, warnings: 0, unused: 0, info_observations: 0, healthy: 0, incomplete_resources: 0, health_score_available: true },
       account_advisories: [],
-      coverage: { status: "COMPLETE", is_partial: false, regions_scanned: ["us-east-1"], regions_succeeded: ["us-east-1"], regions_failed: [], services_skipped_optional: ["S3"], failures: [], scanner_statuses: [{ service: "EC2", key: "ec2_instances", region: "us-east-1", status: "COMPLETED", count: 0 }] },
+      coverage: { status: "COMPLETE", is_partial: false, regions_scanned: ["us-east-1"], regions_succeeded: ["us-east-1"], regions_failed: [], services_skipped_optional: ["S3"], service_summary: buildServiceSummary(), failures: [], scanner_statuses: [{ service: "EC2", key: "ec2_instances", region: "us-east-1", status: "COMPLETED", count: 0 }] },
       resources: { ec2_instances: [], vpcs: [] },
     })
   );
@@ -124,7 +140,7 @@ function buildFixtures(tmpDir) {
       partial: true,
       summary: { total_resources: 0, critical_issues: 0, warnings: 0, unused: 0, info_observations: 0, healthy: 0, incomplete_resources: 0, health_score_available: false },
       account_advisories: [],
-      coverage: { status: "INCOMPLETE", is_partial: true, regions_scanned: ["us-east-1"], regions_succeeded: [], regions_failed: ["us-east-1"], services_skipped_optional: ["S3"], failures: [{ service: "EC2", label: "EC2 Instances", region: "us-east-1", reason: "AccessDenied" }], scanner_statuses: [{ service: "EC2", key: "ec2_instances", region: "us-east-1", status: "FAILED", count: 0 }] },
+      coverage: { status: "INCOMPLETE", is_partial: true, regions_scanned: ["us-east-1"], regions_succeeded: [], regions_failed: ["us-east-1"], services_skipped_optional: ["S3"], service_summary: buildServiceSummary({ EC2: { status: "INCOMPLETE", resource_count: 0, failure_count: 1 } }), failures: [{ service: "EC2", label: "EC2 Instances", region: "us-east-1", reason: "AccessDenied" }], scanner_statuses: [{ service: "EC2", key: "ec2_instances", region: "us-east-1", status: "FAILED", count: 0 }] },
       resources: { ec2_instances: [], vpcs: [] },
     })
   );
@@ -150,6 +166,7 @@ function buildFixtures(tmpDir) {
         regions_succeeded: ["us-east-1"],
         regions_failed: [],
         services_skipped_optional: ["S3"],
+        service_summary: buildServiceSummary({ EC2: { resource_count: 1 }, Lambda: { resource_count: 1 } }),
         failures: [],
         scanner_statuses: [
           { service: "EC2", key: "security_groups", region: "us-east-1", status: "COMPLETED", count: 1 },
@@ -234,6 +251,7 @@ function buildFixtures(tmpDir) {
         regions_succeeded: ["us-east-1"],
         regions_failed: [],
         services_skipped_optional: ["S3"],
+        service_summary: buildServiceSummary({ EC2: { resource_count: 1 }, Lambda: { resource_count: 1 } }),
         failures: [],
         scanner_statuses: [
           { service: "EC2", key: "security_groups", region: "us-east-1", status: "COMPLETED", count: 1 },
