@@ -221,4 +221,14 @@ assert.ok(
   "FeedbackMenu.jsx must exist as an in-flow footer control"
 );
 
+// 10. F-06: Singularize "1 action" in SetupScreen service matrix and ensure no empty <a> tags exist
+assert.ok(
+  !setupSrc.includes("({grp.actions.length} actions)"),
+  "SetupScreen.jsx must singularize '1 action' instead of hardcoding 'actions'"
+);
+const emptyAnchors = [...setupSrc.matchAll(/<a\b[^>]*>([\s\S]*?)<\/a>/g)].filter(
+  (m) => m[1].replace(/<[^>]+>/g, "").trim().length === 0
+);
+assert.equal(emptyAnchors.length, 0, "SetupScreen.jsx must contain zero empty <a> anchors");
+
 console.log("All local-first privacy, report import, sanitization, CSP, and coverage invariants passed.");

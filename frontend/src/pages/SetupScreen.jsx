@@ -1998,7 +1998,7 @@ export default function SetupScreen({
                     <p className="font-semibold text-[var(--ob-ink)]">
                       {grp.service}{" "}
                       <span className="ob-mono text-xs font-normal text-[var(--ob-ink-subtle)]">
-                        ({grp.actions.length} actions)
+                        ({grp.actions.length} {grp.actions.length === 1 ? "action" : "actions"})
                       </span>
                     </p>
                     <p className="text-xs text-[var(--ob-ink-muted)] leading-relaxed">
