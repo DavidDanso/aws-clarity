@@ -1117,6 +1117,15 @@ for (const [label, mutator] of invalidSkippedCases) {
   const vpcThrottleEntry = throttleGroup.nonConnectivityFailures.find((f) => f.service === "VPC");
   assert.equal(vpcThrottleEntry.category, "THROTTLING_OR_TRANSIENT");
   assert.equal(vpcThrottleEntry.required_permission, null);
+
+  // F-07: CoverageModal must ONLY print "Required IAM action(s)" for PERMISSION_DENIED failures (never timeouts/5xx/throttling)
+  assert.equal(classifyCoverageFailure({ reason: "HTTP 503 ServiceUnavailable" }), "THROTTLING_OR_TRANSIENT");
+  assert.equal(classifyCoverageFailure({ reason: "InternalError: temporary AWS 500 failure" }), "THROTTLING_OR_TRANSIENT");
+  const modalSrc = fs.readFileSync(path.join(frontendRoot, "src", "components", "CoverageModal.jsx"), "utf8");
+  assert.ok(
+    modalSrc.includes('f.category === "PERMISSION_DENIED"'),
+    "CoverageModal.jsx must gate 'Required IAM action(s)' strictly on f.category === 'PERMISSION_DENIED'"
+  );
 }
 
 console.log("All Phase 2 frontend rule catalog, coverage/scoring integrity, and absolute-URL checks passed.");

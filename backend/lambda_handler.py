@@ -708,7 +708,7 @@ def _resolve_check_failure_permission(
 
         return ", ".join(perms) if perms else None
 
-    if _is_connectivity_error_message(reason):
+    if not _is_authorization_denial_message(reason):
         return None
     return SCANNER_METADATA.get(resource_key, {}).get("permission") or None
 
@@ -718,7 +718,7 @@ def _is_own_service_permission_failure(svc_name: str, failure: dict) -> bool:
     req_perm = failure.get("required_permission")
     if not req_perm:
         return False
-    if _is_connectivity_error_message(failure.get("reason")):
+    if not _is_authorization_denial_message(failure.get("reason")):
         return False
 
     own_perms = _SERVICE_OWN_PERMISSIONS.get(svc_name)
@@ -1038,13 +1038,16 @@ def _scan_region_batch_local(
                     assessment_errors = _collect_assessment_errors(result)
                     if assessment_errors:
                         reason = "; ".join(f"{name}: {msg}" for name, msg in assessment_errors[:5])
-                        scanner_statuses.append(_scanner_status_entry(key, region, "INCOMPLETE", len(result), reason))
+                        req_perm = meta["permission"] if _is_authorization_denial_message(reason) else None
+                        entry = _scanner_status_entry(key, region, "INCOMPLETE", len(result), reason)
+                        entry["required_permission"] = req_perm
+                        scanner_statuses.append(entry)
                         coverage_failures.append({
                             "service": meta["service"],
                             "label": meta["label"],
                             "region": region,
                             "reason": reason,
-                            "required_permission": meta["permission"],
+                            "required_permission": req_perm,
                         })
                     else:
                         scanner_statuses.append(_scanner_status_entry(key, region, "COMPLETED", len(result)))
@@ -1053,40 +1056,42 @@ def _scan_region_batch_local(
                     state = "INCOMPLETE" if e.resources else "FAILED"
                     raw_msg = redact_credential_strings(str(e))
                     is_conn_err = _is_connectivity_error_message(raw_msg)
+                    is_auth_denial = _is_authorization_denial_message(raw_msg)
                     reason_msg = (
                         f"Region {region}: endpoint connectivity could not be established ({raw_msg}; not a missing IAM permission)"
                         if is_conn_err and "not a missing iam permission" not in raw_msg.lower()
                         else raw_msg
                     )
+                    req_perm = meta["permission"] if is_auth_denial else None
                     entry = _scanner_status_entry(key, region, state, len(e.resources), reason_msg)
-                    if is_conn_err:
-                        entry["required_permission"] = None
+                    entry["required_permission"] = req_perm
                     scanner_statuses.append(entry)
                     coverage_failures.append({
                         "service": meta["service"],
                         "label": meta["label"],
                         "region": region,
                         "reason": reason_msg,
-                        "required_permission": None if is_conn_err else meta["permission"],
+                        "required_permission": req_perm,
                     })
                 except Exception as e:
                     raw_msg = redact_credential_strings(str(e))
                     is_conn_err = _is_connectivity_error_message(raw_msg)
+                    is_auth_denial = _is_authorization_denial_message(raw_msg)
                     reason_msg = (
                         f"Region {region}: endpoint connectivity could not be established ({raw_msg}; not a missing IAM permission)"
                         if is_conn_err and "not a missing iam permission" not in raw_msg.lower()
                         else raw_msg
                     )
+                    req_perm = meta["permission"] if is_auth_denial else None
                     entry = _scanner_status_entry(key, region, "FAILED", 0, reason_msg)
-                    if is_conn_err:
-                        entry["required_permission"] = None
+                    entry["required_permission"] = req_perm
                     scanner_statuses.append(entry)
                     coverage_failures.append({
                         "service": meta["service"],
                         "label": meta["label"],
                         "region": region,
                         "reason": reason_msg,
-                        "required_permission": None if is_conn_err else meta["permission"],
+                        "required_permission": req_perm,
                     })
         except concurrent.futures.TimeoutError:
             pass
@@ -1097,13 +1102,15 @@ def _scan_region_batch_local(
             future.cancel()
             meta = SCANNER_METADATA[key]
             reason = "Collector exceeded scan time budget"
-            scanner_statuses.append(_scanner_status_entry(key, region, "TIMED_OUT", 0, reason))
+            entry = _scanner_status_entry(key, region, "TIMED_OUT", 0, reason)
+            entry["required_permission"] = None
+            scanner_statuses.append(entry)
             coverage_failures.append({
                 "service": meta["service"],
                 "label": meta["label"],
                 "region": region,
                 "reason": reason,
-                "required_permission": meta["permission"],
+                "required_permission": None,
             })
     finally:
         executor.shutdown(wait=False, cancel_futures=True)

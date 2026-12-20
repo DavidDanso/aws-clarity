@@ -18,7 +18,7 @@ const ENDPOINT_CONNECTIVITY_PATTERN =
 const PERMISSION_DENIED_PATTERN =
   /(accessdenied|access denied|unauthorizedoperation|unauthorizedexception|not authorized|explicit deny|authfailure)/i;
 const THROTTLING_PATTERN =
-  /(throttl|requestlimitexceeded|toomanyrequests|serviceunavailable)/i;
+  /(throttl|requestlimitexceeded|toomanyrequests|serviceunavailable|internalerror|internalfailure|http 5\d\d|status code 5\d\d)/i;
 const VPC_DEPENDENCY_FAILURE_PATTERN =
   /^Could not verify public workloads in default VPC because (?:EC2|RDS|EC2 or RDS|EC2 and RDS) discovery failed in /i;
 

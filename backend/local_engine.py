@@ -51,6 +51,7 @@ from lambda_handler import (
     _deduplicate_resources,
     _derive_service_permission_checks,
     _get_regional_scanners,
+    _is_authorization_denial_message,
     _is_connectivity_error_message,
     _resolve_check_failure_permission,
     _scan_region_batch_local,
@@ -1320,12 +1321,15 @@ def run_local_scan(
         region_discovery = {"mode": "user_selected", "status": "COMPLETE", "count": len(target_regions)}
 
     if region_discovery.get("status") == "INCOMPLETE":
+        reg_reason = region_discovery.get("reason", "Could not list enabled regions")
         coverage_failures.append({
             "service": "EC2",
             "label": "Region Discovery",
             "region": "global",
-            "reason": region_discovery.get("reason", "Could not list enabled regions"),
-            "required_permission": "ec2:DescribeRegions",
+            "reason": reg_reason,
+            "required_permission": (
+                "ec2:DescribeRegions" if _is_authorization_denial_message(reg_reason) else None
+            ),
         })
 
     region_preview = ", ".join(target_regions[:6]) + (
@@ -1408,13 +1412,16 @@ def run_local_scan(
                     assessment_errors = _collect_assessment_errors(result)
                     if assessment_errors:
                         reason = "; ".join(f"{name}: {msg}" for name, msg in assessment_errors[:5])
-                        scanner_statuses.append(_scanner_status_entry(key, region, "INCOMPLETE", len(result), reason))
+                        req_perm = meta["permission"] if _is_authorization_denial_message(reason) else None
+                        entry = _scanner_status_entry(key, region, "INCOMPLETE", len(result), reason)
+                        entry["required_permission"] = req_perm
+                        scanner_statuses.append(entry)
                         coverage_failures.append({
                             "service": meta["service"],
                             "label": meta["label"],
                             "region": region,
                             "reason": reason,
-                            "required_permission": meta["permission"],
+                            "required_permission": req_perm,
                         })
                     else:
                         scanner_statuses.append(_scanner_status_entry(key, region, "COMPLETED", len(result)))
@@ -1423,40 +1430,42 @@ def run_local_scan(
                     state = "INCOMPLETE" if exc.resources else "FAILED"
                     raw_msg = redact_credential_strings(str(exc))
                     is_conn_err = _is_connectivity_error_message(raw_msg)
+                    is_auth_denial = _is_authorization_denial_message(raw_msg)
                     reason = (
                         f"Region {region}: endpoint connectivity could not be established ({raw_msg}; not a missing IAM permission)"
                         if is_conn_err and "not a missing iam permission" not in raw_msg.lower()
                         else raw_msg
                     )
+                    req_perm = meta["permission"] if is_auth_denial else None
                     entry = _scanner_status_entry(key, region, state, len(exc.resources), reason)
-                    if is_conn_err:
-                        entry["required_permission"] = None
+                    entry["required_permission"] = req_perm
                     scanner_statuses.append(entry)
                     coverage_failures.append({
                         "service": meta["service"],
                         "label": meta["label"],
                         "region": region,
                         "reason": reason,
-                        "required_permission": None if is_conn_err else meta["permission"],
+                        "required_permission": req_perm,
                     })
                 except Exception as exc:
                     raw_msg = redact_credential_strings(str(exc))
                     is_conn_err = _is_connectivity_error_message(raw_msg)
+                    is_auth_denial = _is_authorization_denial_message(raw_msg)
                     reason = (
                         f"Region {region}: endpoint connectivity could not be established ({raw_msg}; not a missing IAM permission)"
                         if is_conn_err and "not a missing iam permission" not in raw_msg.lower()
                         else raw_msg
                     )
+                    req_perm = meta["permission"] if is_auth_denial else None
                     entry = _scanner_status_entry(key, region, "FAILED", 0, reason)
-                    if is_conn_err:
-                        entry["required_permission"] = None
+                    entry["required_permission"] = req_perm
                     scanner_statuses.append(entry)
                     coverage_failures.append({
                         "service": meta["service"],
                         "label": meta["label"],
                         "region": region,
                         "reason": reason,
-                        "required_permission": None if is_conn_err else meta["permission"],
+                        "required_permission": req_perm,
                     })
         except concurrent.futures.TimeoutError:
             pass
@@ -1467,13 +1476,15 @@ def run_local_scan(
             future.cancel()
             meta = SCANNER_METADATA[key]
             reason = "Collector exceeded scan time budget"
-            scanner_statuses.append(_scanner_status_entry(key, region, "TIMED_OUT", 0, reason))
+            entry = _scanner_status_entry(key, region, "TIMED_OUT", 0, reason)
+            entry["required_permission"] = None
+            scanner_statuses.append(entry)
             coverage_failures.append({
                 "service": meta["service"],
                 "label": meta["label"],
                 "region": region,
                 "reason": reason,
-                "required_permission": meta["permission"],
+                "required_permission": None,
             })
     finally:
         global_executor.shutdown(wait=False, cancel_futures=True)
