@@ -17,6 +17,7 @@ import {
 } from "../utils/reportImporter";
 import { downloadLocalFile } from "../utils/reportSanitizer";
 import TrustModal from "../components/TrustModal";
+import FeedbackMenu from "../components/FeedbackMenu";
 import DataFlowDiagram from "../components/onboarding/DataFlowDiagram";
 import SampleFindingsTeaser from "../components/onboarding/SampleFindingsTeaser";
 import GlossaryTerm from "../components/onboarding/GlossaryTerm";
@@ -2120,6 +2121,7 @@ export default function SetupScreen({
             >
               Trust &amp; Privacy Centre
             </button>
+            <FeedbackMenu variant="setup" />
           </div>
         </div>
       </footer>

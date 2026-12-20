@@ -186,4 +186,15 @@ assert.ok(!trustSrc.includes("AWS access keys, secret keys"), "TrustModal must n
 assert.ok(trustSrc.includes("masked in reports"), "TrustModal must disclose masked IAM Access Key IDs");
 assert.ok(setupSrc.includes("sanitized resource Name tags"), "SetupScreen must disclose sanitized Name tag collection");
 
+// 9. F-01: Feedback control must NOT be rendered as a fixed viewport overlay covering pagination/content
+const appSrc = fs.readFileSync(path.join(frontendRoot, "src", "App.jsx"), "utf8");
+assert.ok(
+  !appSrc.includes("fixed bottom-4 right-4"),
+  "App.jsx must not pin the Feedback button as a fixed bottom-right overlay"
+);
+assert.ok(
+  fs.existsSync(path.join(frontendRoot, "src", "components", "FeedbackMenu.jsx")),
+  "FeedbackMenu.jsx must exist as an in-flow footer control"
+);
+
 console.log("All local-first privacy, report import, sanitization, CSP, and coverage invariants passed.");
