@@ -805,9 +805,16 @@ def _has_rule_evidence(raw: dict, rule_id: str) -> bool:
     return not _missing_rule_fields(raw, rule_id)
 
 
-def _assessment(rule_ids: list[str], raw: dict, issues: list[dict], rule_errors: dict | None = None) -> dict:
-    """Return explicit per-rule evaluation states (PASSED / REVIEW / VIOLATED / CHECK_FAILED)."""
+def _assessment(
+    rule_ids: list[str],
+    raw: dict,
+    issues: list[dict],
+    rule_errors: dict | None = None,
+    superseded_rules: dict | None = None,
+) -> dict:
+    """Return explicit per-rule evaluation states (PASSED / REVIEW / VIOLATED / SUPERSEDED / CHECK_FAILED)."""
     rule_errors = rule_errors or {}
+    superseded_rules = superseded_rules or {}
     results = []
     for rule_id in rule_ids:
         missing = _missing_rule_fields(raw, rule_id)
@@ -822,6 +829,8 @@ def _assessment(rule_ids: list[str], raw: dict, issues: list[dict], rule_errors:
             status, reason = "VIOLATED", None
         elif matching_issues:
             status, reason = "REVIEW", None
+        elif rule_id in superseded_rules:
+            status, reason = "SUPERSEDED", superseded_rules[rule_id]
         else:
             status, reason = "PASSED", None
         check = {"rule_id": rule_id, "status": status}
@@ -1038,6 +1047,7 @@ def evaluate(
                 continue
 
             issues = []
+            superseded_rules = {}
 
             # ------------------------------------------------------------------
             # S3 Buckets
@@ -1184,6 +1194,10 @@ def evaluate(
                                 verify="Inspect inbound rules in EC2 Console and re-scan in AWS Clarity to confirm SG-001 is resolved.",
                                 resource=r,
                             ))
+                            for sub_rule in ("SG-002", "SG-003", "SG-004"):
+                                superseded_rules[sub_rule] = (
+                                    "Superseded by SG-001 (all inbound protocols and ports open to the internet)."
+                                )
                         elif eff_from is not None and eff_to is not None:
                             if is_tcp and eff_from <= 22 <= eff_to:
                                 port_range = "22" if eff_from == eff_to else f"{eff_from}-{eff_to}"
@@ -1706,6 +1720,7 @@ def evaluate(
                         trust_statements = [trust_statements]
 
                     role_own_account = account_id or _extract_account_from_principal(raw.get("arn", ""))
+                    seen_public_trust = False
 
                     for stmt in trust_statements:
                         if stmt.get("Effect") != "Allow":
@@ -1722,17 +1737,19 @@ def evaluate(
                             or "*" in svc_list
                         )
                         if is_public and not has_trust_condition:
-                            issues.append(_issue(
-                                rule_id="IAM-005",
-                                severity="CRITICAL",
-                                title="IAM role trust policy allows anyone (*)",
-                                why="A trust policy with Principal: * and no scoping condition allows any external AWS account to assume this role.",
-                                evidence={"Role": role_name, "Principal": "*", "Condition": "None"},
-                                fix="Inventory legitimate callers via CloudTrail first, then edit IAM → Roles → Trust relationships and replace Principal: '*' with the exact AWS account ID, role ARN, or service principal.",
-                                verify="Confirm Principal: '*' is removed in Trust relationships, then re-scan in AWS Clarity.",
-                                resource=r,
-                            ))
-                            break
+                            if not seen_public_trust:
+                                seen_public_trust = True
+                                issues.append(_issue(
+                                    rule_id="IAM-005",
+                                    severity="CRITICAL",
+                                    title="IAM role trust policy allows anyone (*)",
+                                    why="A trust policy with Principal: * and no scoping condition allows any external AWS account to assume this role.",
+                                    evidence={"Role": role_name, "Principal": "*", "Condition": "None"},
+                                    fix="Inventory legitimate callers via CloudTrail first, then edit IAM → Roles → Trust relationships and replace Principal: '*' with the exact AWS account ID, role ARN, or service principal.",
+                                    verify="Confirm Principal: '*' is removed in Trust relationships, then re-scan in AWS Clarity.",
+                                    resource=r,
+                                ))
+                            continue
 
                         if aws_list:
                             condition = stmt.get("Condition") or {}
@@ -1982,7 +1999,7 @@ def evaluate(
                     unique_issues.append(issue)
 
             r["issues"] = unique_issues
-            assessment = _assessment(rule_ids, raw, unique_issues, rule_errors)
+            assessment = _assessment(rule_ids, raw, unique_issues, rule_errors, superseded_rules)
             r["assessment"] = assessment
 
             has_crit = any(i["severity"] == "CRITICAL" for i in unique_issues)

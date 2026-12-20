@@ -560,6 +560,69 @@ class TestF12UnicodeBidiSanitization(unittest.TestCase):
             self.assertNotIn(ch, cleaned)
 
 
+class TestF09SecurityGroupAndIamTrustRuleInteractions(unittest.TestCase):
+    """F-09: SG-001 must not mark SG-002..004 as PASSED; IAM-005 must not short-circuit IAM-008."""
+
+    def test_sg_001_all_traffic_does_not_mark_sg_002_to_004_as_passed(self):
+        sg = {
+            "id": "sg-wideopen",
+            "name": "wide-open",
+            "type": "security_group",
+            "service": "EC2",
+            "region": "us-east-1",
+            "raw": {
+                "group_id": "sg-wideopen",
+                "ip_permissions": [
+                    {"IpProtocol": "-1", "IpRanges": [{"CidrIp": "0.0.0.0/0"}]}
+                ],
+            },
+        }
+        evaluated = misconfig.evaluate(None, {"security_groups": [sg]})["security_groups"][0]
+        check_map = {c["rule_id"]: c["status"] for c in evaluated["assessment"]["checks"]}
+        self.assertEqual(check_map["SG-001"], "VIOLATED")
+        for rid in ("SG-002", "SG-003", "SG-004"):
+            self.assertNotEqual(
+                check_map[rid],
+                "PASSED",
+                f"{rid} must NOT appear as PASSED when SG-001 (IpProtocol '-1') is violated",
+            )
+        self.assertEqual(evaluated["assessment"]["status"], "COMPLETE")
+
+    def test_iam_005_does_not_short_circuit_iam_008_on_subsequent_statement(self):
+        role = {
+            "id": "AROA-DUALTRUST",
+            "name": "dual-trust-role",
+            "type": "iam_role",
+            "service": "IAM",
+            "region": "global",
+            "raw": {
+                "role_name": "dual-trust-role",
+                "arn": "arn:aws:iam::123456789012:role/dual-trust-role",
+                "path": "/",
+                "is_service_linked": False,
+                "inline_policies": {},
+                "attached_managed_policies": [],
+                "trust_policy": {
+                    "Statement": [
+                        {"Effect": "Allow", "Principal": "*", "Action": "sts:AssumeRole"},
+                        {
+                            "Effect": "Allow",
+                            "Principal": {"AWS": "arn:aws:iam::999988887777:root"},
+                            "Action": "sts:AssumeRole",
+                        },
+                    ]
+                },
+            },
+        }
+        evaluated = misconfig.evaluate(
+            None, {"iam_roles": [role]}, account_id="123456789012"
+        )["iam_roles"][0]
+        issue_ids = {i["rule_id"] for i in evaluated["issues"]}
+        self.assertIn("IAM-005", issue_ids)
+        self.assertIn("IAM-008", issue_ids)
+
+
+
 
 
 
