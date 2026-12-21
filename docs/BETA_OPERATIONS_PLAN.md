@@ -68,7 +68,7 @@ Every beta communication and onboarding page must accurately reflect the verifie
 - **Credential boundary:** AWS Clarity never asks users to share AWS credentials with the maintainer, and users must never send raw reports or credentials when submitting feedback.
 
 ### Exact Read-Only Permission Model (Verified Against `backend/api_guard.py` & `infra/aws-clarity-readonly-role.yaml`)
-- **29 default read-only IAM actions** across **9 default service groups** (`EC2`, `VPC`, `EBS`, `IAM`, `Lambda`, `RDS`, `DynamoDB`, `CloudWatch`, `CloudTrail`, plus `sts:GetCallerIdentity` and `ec2:DescribeRegions` identity/region discovery)—all zero-request-charge control-plane APIs.
+- **29 default read-only IAM actions** across **9 default service groups** (`EC2`, `VPC`, `EBS`, `IAM`, `Lambda`, `RDS`, `DynamoDB`, `CloudWatch`, `CloudTrail`, plus `sts:GetCallerIdentity` and `ec2:DescribeRegions` identity/region discovery)—control-plane read APIs with optional billable S3 checks disabled by default (see [docs/COST_TRANSPARENCY.md](./COST_TRANSPARENCY.md) for AWS API pricing details and the CloudWatch Always-Free pool footnote).
 - **6 optional S3 metadata actions** (`s3:ListAllMyBuckets`, `s3:GetBucketLocation`, `s3:GetBucketPolicyStatus`, `s3:GetBucketAcl`, `s3:GetEncryptionConfiguration`, `s3:GetBucketPublicAccessBlock`) for **S3 as the optional tenth supported service**, **disabled by default (`SKIPPED_OPTIONAL`)** and requiring explicit `--include-s3-checks` opt-in and cost confirmation.
 - **35 total IAM actions** when optional S3 checks are explicitly enabled (**10 supported services overall**: 9 default service groups plus optional S3).
 - **No S3 object-content access:** Never requests `s3:ListBucket` or `s3:GetObject`.
