@@ -221,14 +221,14 @@ export const PERMISSION_PREVIEW_GROUPS = [
   {
     service: "Account & Regions",
     optional: false,
-    costNote: "Free AWS STS / EC2 control-plane calls",
+    costNote: "Default AWS STS / EC2 control-plane calls (no added charge expected for typical accounts)",
     summary: "Confirms your active local AWS account identity and lists enabled AWS regions.",
     actions: ["sts:GetCallerIdentity", "ec2:DescribeRegions"],
   },
   {
     service: "EC2 & EBS",
     optional: false,
-    costNote: "Free EC2 Describe* control-plane calls",
+    costNote: "Default EC2 Describe* control-plane calls (no added charge expected for typical accounts)",
     summary: "Reads EC2 instance metadata (state, IMDSv2), Elastic IPs, Security Group firewall rules, EBS volumes, and self-owned snapshots.",
     actions: [
       "ec2:DescribeInstances",
@@ -241,7 +241,7 @@ export const PERMISSION_PREVIEW_GROUPS = [
   {
     service: "VPC",
     optional: false,
-    costNote: "Free VPC Describe* control-plane calls",
+    costNote: "Default VPC Describe* control-plane calls (no added charge expected for typical accounts)",
     summary: "Reads VPCs, Internet Gateways, and NAT Gateways to check routing hygiene and ongoing NAT costs.",
     actions: ["ec2:DescribeVpcs", "ec2:DescribeInternetGateways", "ec2:DescribeNatGateways"],
   },
@@ -262,7 +262,7 @@ export const PERMISSION_PREVIEW_GROUPS = [
   {
     service: "IAM",
     optional: false,
-    costNote: "Free AWS IAM API calls",
+    costNote: "Default AWS IAM read calls (no added charge expected for typical accounts)",
     summary: "Lists roles, users, console login-profile presence, attached/inline policy documents, MFA device presence, and access key age (Access Key IDs are masked in reports; never reads secret access keys, session tokens, or IAM passwords).",
     actions: [
       "iam:ListRoles",
@@ -281,35 +281,35 @@ export const PERMISSION_PREVIEW_GROUPS = [
   {
     service: "Lambda",
     optional: false,
-    costNote: "Free Lambda control-plane call",
+    costNote: "Default Lambda control-plane call (no added charge expected for typical accounts)",
     summary: "Lists function configuration metadata (runtime, memory, timeout, last modified). Never downloads Lambda source code.",
     actions: ["lambda:ListFunctions"],
   },
   {
     service: "RDS",
     optional: false,
-    costNote: "Free RDS Describe* control-plane call",
+    costNote: "Default RDS Describe* control-plane call (no added charge expected for typical accounts)",
     summary: "Reads RDS DB instance configuration (public access, encryption, deletion protection, backup retention). Never connects to or queries database rows.",
     actions: ["rds:DescribeDBInstances"],
   },
   {
     service: "DynamoDB",
     optional: false,
-    costNote: "Free DynamoDB control-plane calls (never reads items)",
+    costNote: "Default DynamoDB control-plane calls (never reads items; no added charge expected for typical accounts)",
     summary: "Lists table names and reads table metadata (billing mode, encryption status, approximate item count). Never reads table items.",
     actions: ["dynamodb:ListTables", "dynamodb:DescribeTable"],
   },
   {
     service: "CloudWatch",
     optional: false,
-    costNote: "Free DescribeAlarms / DescribeLogGroups calls (never calls GetMetricData)",
+    costNote: "Default DescribeAlarms / DescribeLogGroups calls (never calls GetMetricData; see Cost Transparency for 1M/mo Always-Free pool)",
     summary: "Reads alarm state/actions and Log Group retention settings. Never reads CloudWatch log events.",
     actions: ["cloudwatch:DescribeAlarms", "logs:DescribeLogGroups"],
   },
   {
     service: "CloudTrail",
     optional: false,
-    costNote: "Free CloudTrail control-plane calls",
+    costNote: "Default CloudTrail control-plane calls (no added charge expected for typical accounts)",
     summary: "Checks trail configuration (multi-region, log validation) and whether logging is active.",
     actions: ["cloudtrail:DescribeTrails", "cloudtrail:GetTrailStatus"],
   },

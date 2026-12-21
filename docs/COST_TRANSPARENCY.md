@@ -28,12 +28,12 @@ Because scanning runs locally via the Python CLI and report viewing runs 100% in
 
 Users need only a workstation with Python 3.10+, AWS CLI v2, and their existing authorized AWS CLI / IAM Identity Center setup. AWS Clarity never creates billable resources in customer AWS accounts and never calls paid AWS security/billing APIs (Cost Explorer, GuardDuty, AWS Config, Security Hub).
 
-### Default Scan (9 Services — \$0 AWS API Request Pricing)
+### Default Scan (9 Services — Control-Plane Read APIs)
 
-The default `aws-clarity scan` runs only **29 AWS control-plane read actions** that carry **\$0 per-request AWS API charges**:
+The default `aws-clarity scan` runs **29 AWS control-plane read actions** that are **not expected to add incremental AWS API request charges for typical accounts** (actual costs depend on your account usage, AWS pricing, and applicable free allowances):
 - `sts:GetCallerIdentity` *(plus `sts:AssumeRole` only when `--role-arn` is explicitly passed)*
 - `ec2:DescribeRegions`, `DescribeInstances`, `DescribeAddresses`, `DescribeSecurityGroups`, `DescribeVpcs`, `DescribeInternetGateways`, `DescribeNatGateways`, `DescribeVolumes`, `DescribeSnapshots`
-- `iam:ListRoles`, `ListRolePolicies`, `GetRolePolicy`, `ListAttachedRolePolicies`, `ListUsers`, `GetLoginProfile`, `ListMFADevices`, `ListAccessKeys`, `ListAttachedUserPolicies`, `ListUserPolicies`, `GetUserPolicy` *(AWS IAM is a core account feature provided at no additional charge; `iam:GetLoginProfile` carries \$0 incremental per-request fees — verified 2026-12-20)*
+- `iam:ListRoles`, `ListRolePolicies`, `GetRolePolicy`, `ListAttachedRolePolicies`, `ListUsers`, `GetLoginProfile`, `ListMFADevices`, `ListAccessKeys`, `ListAttachedUserPolicies`, `ListUserPolicies`, `GetUserPolicy` *(standard AWS IAM core APIs are provided at no additional charge under published AWS IAM pricing — verified 2026-12-21)*
 - `lambda:ListFunctions`
 - `rds:DescribeDBInstances`
 - `dynamodb:ListTables`, `DescribeTable`

@@ -379,7 +379,7 @@ def _prompt_s3_consent(confirm_flag: bool) -> bool:
     if not sys.stdin.isatty():
         print(
             "  Non-interactive shell detected. Pass --confirm-s3-request-costs to explicitly consent, "
-            "or omit --include-s3-checks to run the 9 zero-request-charge services.",
+            "or omit --include-s3-checks to run the 9 default control-plane services (see docs/COST_TRANSPARENCY.md).",
             file=sys.stderr,
         )
         return False
@@ -413,7 +413,7 @@ def _print_prescan_confirmation_and_prompt(
     charges_display = (
         "Potential small AWS S3 LIST ($0.005/1k) & GET ($0.0004/1k) request fees outside 12-mo S3 Free Tier"
         if include_s3
-        else "$0 in AWS API request charges (free control-plane Describe/List/Get APIs only)"
+        else "Default control-plane read APIs (not expected to add request charges for typical accounts; S3 off — see docs/COST_TRANSPARENCY.md)"
     )
 
     print(
@@ -493,7 +493,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         if not s3_confirmed:
             print(
                 "Aborting: optional S3 permission probes were not confirmed. Re-run without --include-s3-checks "
-                "for default zero-request-charge checks.",
+                "for default read-only checks (optional S3 disabled).",
                 file=sys.stderr,
             )
             return 2
@@ -767,7 +767,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
         if not s3_confirmed:
             print(
                 "Aborting: optional S3 checks were not confirmed. Re-run without --include-s3-checks "
-                "for default zero-request-charge checks.",
+                "for default read-only checks (optional S3 disabled).",
                 file=sys.stderr,
             )
             return 2
@@ -930,7 +930,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_scan.add_argument("--compact", action="store_true", help="Write compact JSON instead of pretty-printed JSON")
     p_scan.set_defaults(func=cmd_scan)
 
-    p_pol = sub.add_parser("policy", help="Print the exact least-privilege read-only IAM policy JSON (29 default zero-cost actions)")
+    p_pol = sub.add_parser("policy", help="Print the exact least-privilege read-only IAM policy JSON (29 default read-only actions; optional S3 off)")
     p_pol.add_argument(
         "--include-s3-checks",
         action="store_true",
@@ -939,7 +939,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_pol.add_argument(
         "--zero-cost-only",
         action="store_true",
-        help="Emit only the 29 zero-request-charge default actions (default behavior; kept for compatibility)",
+        help="Emit only the 29 default read-only actions with S3 off (default behavior; kept for compatibility)",
     )
     p_pol.add_argument("--output", "-o", help="Optional path to write the IAM policy JSON")
     p_pol.set_defaults(func=cmd_policy)

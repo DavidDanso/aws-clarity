@@ -1,9 +1,9 @@
-# AWS Clarity — Open Public Beta Tester Guide (`v1.1.6`)
+# AWS Clarity — Open Public Beta Tester Guide (`v1.1.7`)
 
-Thank you for exploring **AWS Clarity `v1.1.6`** during our **open, self-selected public beta**. You do not need to take our word for how it works—you can inspect the permissions, review the open-source architecture, explore the synthetic Live Demo without connecting AWS, and decide independently whether you want to test the local CLI.
+Thank you for exploring **AWS Clarity `v1.1.7`** during our **open, self-selected public beta**. You do not need to take our word for how it works—you can inspect the permissions, review the open-source architecture, explore the synthetic Live Demo without connecting AWS, and decide independently whether you want to test the local CLI.
 
 - **Production Dashboard & Live Demo (Static Website):** [https://dmydkbmdw1lzr.cloudfront.net](https://dmydkbmdw1lzr.cloudfront.net)
-- **Published Scanner Release (`v1.1.6`):** [https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.6](https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.6)
+- **Published Scanner Release (`v1.1.7`):** [https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.7](https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.7)
 - **Exact Read-Only IAM Permissions:** [docs/IAM_PERMISSIONS.md](./IAM_PERMISSIONS.md)
 - **Customer Read-Only IAM Role Template (CloudFormation):** [infra/aws-clarity-readonly-role.yaml](../infra/aws-clarity-readonly-role.yaml)
 - **Voluntary Feedback Guide & Template:** [docs/BETA_FEEDBACK.md](./BETA_FEEDBACK.md)
@@ -20,7 +20,7 @@ Thank you for exploring **AWS Clarity `v1.1.6`** during our **open, self-selecte
 ## 1. What AWS Clarity Does — and Does Not Do
 
 ### What AWS Clarity Does
-- **Local-first, read-only CLI scanner (`aws-clarity` `v1.1.6`):** Runs directly on your workstation using your existing AWS CLI profile, IAM Identity Center (AWS SSO) session, or customer-owned read-only IAM role. Every AWS API call is restricted by a client-layer allowlist ([`backend/api_guard.py`](../backend/api_guard.py)).
+- **Local-first, read-only CLI scanner (`aws-clarity` `v1.1.7`):** Runs directly on your workstation using your existing AWS CLI profile, IAM Identity Center (AWS SSO) session, or customer-owned read-only IAM role. Every AWS API call is restricted by a client-layer allowlist ([`backend/api_guard.py`](../backend/api_guard.py)).
 - **Local JSON report generation:** Writes a local `aws-clarity-report/v1` JSON report to your machine (with owner-only `0600` permissions on POSIX systems and symlink-safe atomic file writes).
 - **Local-only browser dashboard:** Opens your local JSON report strictly in browser memory at [https://dmydkbmdw1lzr.cloudfront.net](https://dmydkbmdw1lzr.cloudfront.net), enforced by a strict Content Security Policy (`connect-src 'none'`).
 - **Interactive synthetic Live Demo:** Lets you explore the dashboard with clearly labelled synthetic data (`000000000000`) before connecting any AWS account.
@@ -39,23 +39,25 @@ Thank you for exploring **AWS Clarity `v1.1.6`** during our **open, self-selecte
 
 ### Supported AWS Partition
 - **Standard commercial AWS partition (`aws`, `arn:aws:...`) only.**
-- AWS GovCloud (`aws-us-gov`), AWS China (`aws-cn`), and isolated partitions (`aws-iso`, `aws-eusc`) are **not supported** in `v1.1.6` and are rejected before scanning.
+- AWS GovCloud (`aws-us-gov`), AWS China (`aws-cn`), and isolated partitions (`aws-iso`, `aws-eusc`) are **not supported** in `v1.1.7` and are rejected before scanning.
 
 ### Supported Services (v1)
 AWS Clarity v1 supports **10 AWS services overall** (**9 default service groups** assessed by default using **29 read-only control-plane IAM actions** with optional S3 checks disabled, plus **S3 as the optional tenth service**, disabled by default), covering **17 resource types** and **43 deterministic rules** (plus the `CT-000` account-level CloudTrail advisory). Enabling optional S3 checks (`--include-s3-checks`) adds **6 optional S3 metadata actions** (**35 total IAM actions** when enabled) and grants **no S3 object-content access** (`s3:ListBucket` / `s3:GetObject` are never requested). See [docs/COST_TRANSPARENCY.md](./COST_TRANSPARENCY.md) for current AWS API pricing details and free-tier caveats:
 
 | Service | Default / Optional | Resource Types Checked |
 | --- | --- | --- |
-| **EC2** | Default (`$0` APIs) | EC2 Instances, Elastic IPs, Security Groups |
-| **VPC** | Default (`$0` APIs) | VPCs, Internet Gateways, NAT Gateways |
-| **EBS** | Default (`$0` APIs) | EBS Volumes, Self-Owned Snapshots |
-| **IAM** | Default (`$0` APIs) | IAM Roles, IAM Users |
-| **Lambda** | Default (`$0` APIs) | Lambda Functions |
-| **RDS** | Default (`$0` APIs) | RDS DB Instances |
-| **DynamoDB** | Default (`$0` APIs) | DynamoDB Tables |
+| **EC2** | Default (control-plane APIs*) | EC2 Instances, Elastic IPs, Security Groups |
+| **VPC** | Default (control-plane APIs*) | VPCs, Internet Gateways, NAT Gateways |
+| **EBS** | Default (control-plane APIs*) | EBS Volumes, Self-Owned Snapshots |
+| **IAM** | Default (control-plane APIs*) | IAM Roles, IAM Users |
+| **Lambda** | Default (control-plane APIs*) | Lambda Functions |
+| **RDS** | Default (control-plane APIs*) | RDS DB Instances |
+| **DynamoDB** | Default (control-plane APIs*) | DynamoDB Tables |
 | **CloudWatch** | Default (see [Cost Transparency](./COST_TRANSPARENCY.md)*) | Metric Alarms, Log Groups |
-| **CloudTrail** | Default (`$0` APIs) | CloudTrail Trails |
+| **CloudTrail** | Default (control-plane APIs*) | CloudTrail Trails |
 | **S3** | **Optional (`--include-s3-checks`)** | S3 Buckets (metadata only — no `s3:ListBucket` / `s3:GetObject`) |
+
+*\*Default scans use read-only control-plane APIs that are not expected to add request charges for typical accounts; actual AWS costs depend on account usage, AWS pricing, and applicable free allowances (see [docs/COST_TRANSPARENCY.md](./COST_TRANSPARENCY.md)).*
 
 ### Known Limitations to Keep in Mind
 - **Unsupported AWS services:** Services outside the 10 supported v1 services listed above (9 default service groups plus optional S3)—such as EKS, ECS, KMS, Route 53, CloudFront, API Gateway, SQS, SNS, Secrets Manager, and ElastiCache—are **not** inspected and are never marked healthy.
@@ -94,15 +96,15 @@ aws configure list-profiles
 
 ---
 
-## 4. Download, Verify Checksums & Provenance, and Install (`v1.1.6`)
+## 4. Download, Verify Checksums & Provenance, and Install (`v1.1.7`)
 
-> **Distribution note:** `aws-clarity` `v1.1.6` is distributed via GitHub Releases (not PyPI). Do not install `v1.0.0`, which predates the read-only API allowlist, root-account refusal, and pre-scan confirmation.
+> **Distribution note:** `aws-clarity` `v1.1.7` is distributed via GitHub Releases (not PyPI). Do not install `v1.0.0`, which predates the read-only API allowlist, root-account refusal, and pre-scan confirmation.
 
-### Step 4.1 — Download `v1.1.6` Release Assets
-Download `aws_clarity-1.1.6-py3-none-any.whl` and `SHA256SUMS.txt` from the [GitHub Release `v1.1.6`](https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.6):
+### Step 4.1 — Download `v1.1.7` Release Assets
+Download `aws_clarity-1.1.7-py3-none-any.whl` and `SHA256SUMS.txt` from the [GitHub Release `v1.1.7`](https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.7):
 
-- **Wheel:** `https://github.com/DavidDanso/aws-clarity/releases/download/v1.1.6/aws_clarity-1.1.6-py3-none-any.whl`
-- **SHA-256 Manifest:** `https://github.com/DavidDanso/aws-clarity/releases/download/v1.1.6/SHA256SUMS.txt`
+- **Wheel:** `https://github.com/DavidDanso/aws-clarity/releases/download/v1.1.7/aws_clarity-1.1.7-py3-none-any.whl`
+- **SHA-256 Manifest:** `https://github.com/DavidDanso/aws-clarity/releases/download/v1.1.7/SHA256SUMS.txt`
 
 ### Step 4.2 — Verify SHA-256 Checksum and Build Provenance
 Before installing, verify download integrity against `SHA256SUMS.txt`:
@@ -120,16 +122,16 @@ Before installing, verify download integrity against `SHA256SUMS.txt`:
 - **Windows (PowerShell):**
   ```powershell
   Set-Location "$HOME\Downloads"
-  (Get-FileHash .\aws_clarity-1.1.6-py3-none-any.whl -Algorithm SHA256).Hash.ToLower()
+  (Get-FileHash .\aws_clarity-1.1.7-py3-none-any.whl -Algorithm SHA256).Hash.ToLower()
   Get-Content .\SHA256SUMS.txt
   ```
-  Compare the 64-character hex digest printed by PowerShell against the `aws_clarity-1.1.6-py3-none-any.whl` entry in `SHA256SUMS.txt`.
+  Compare the 64-character hex digest printed by PowerShell against the `aws_clarity-1.1.7-py3-none-any.whl` entry in `SHA256SUMS.txt`.
 
 - **Optional cryptographic provenance check (if GitHub CLI `gh` is installed):**
   ```bash
-  gh attestation verify aws_clarity-1.1.6-py3-none-any.whl --repo DavidDanso/aws-clarity
+  gh attestation verify aws_clarity-1.1.7-py3-none-any.whl --repo DavidDanso/aws-clarity
   ```
-  *(A SHA-256 checksum verifies download integrity against the release manifest; `gh attestation verify` verifies GitHub Actions SLSA build provenance tied to tag `v1.1.6`.)*
+  *(A SHA-256 checksum verifies download integrity against the release manifest; `gh attestation verify` verifies GitHub Actions SLSA build provenance tied to tag `v1.1.7`.)*
 
 ### Step 4.3 — Install in an Isolated Virtual Environment
 
@@ -137,26 +139,26 @@ Before installing, verify download integrity against `SHA256SUMS.txt`:
   ```bash
   cd ~/Downloads
   python3 -m venv ~/.aws-clarity
-  ~/.aws-clarity/bin/pip install ./aws_clarity-1.1.6-py3-none-any.whl
+  ~/.aws-clarity/bin/pip install ./aws_clarity-1.1.7-py3-none-any.whl
   ~/.aws-clarity/bin/aws-clarity --version
   ```
 - **Windows PowerShell (`venv`, no `pipx` required):**
   ```powershell
   Set-Location "$HOME\Downloads"
   py -m venv "$HOME\.aws-clarity"
-  & "$HOME\.aws-clarity\Scripts\pip.exe" install .\aws_clarity-1.1.6-py3-none-any.whl
+  & "$HOME\.aws-clarity\Scripts\pip.exe" install .\aws_clarity-1.1.7-py3-none-any.whl
   & "$HOME\.aws-clarity\Scripts\aws-clarity.exe" --version
   ```
 - **Optional `pipx` (if already installed):**
   ```bash
   cd ~/Downloads
-  pipx install ./aws_clarity-1.1.6-py3-none-any.whl
+  pipx install ./aws_clarity-1.1.7-py3-none-any.whl
   aws-clarity --version
   ```
 
 Expected version output:
 ```text
-aws-clarity 1.1.6 (local-first, read-only, zero telemetry)
+aws-clarity 1.1.7 (local-first, read-only, zero telemetry)
 ```
 
 *(Examples below write `aws-clarity` for brevity; substitute `~/.aws-clarity/bin/aws-clarity` or `& "$HOME\.aws-clarity\Scripts\aws-clarity.exe"` if you used `venv`.)*

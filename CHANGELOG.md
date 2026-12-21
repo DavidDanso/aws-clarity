@@ -3,6 +3,12 @@
 All notable changes to AWS Clarity are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.1.7] — 2026-12-21
+
+- v1.1.7: corrected cost wording on the website
+
+---
+
 ## [1.1.6] — 2026-12-20
 
 > **Upgrade Note for Existing Users (Read-Only IAM Policy):** `v1.1.6` adds one strictly read-only AWS IAM API call, `iam:GetLoginProfile`, bringing the default zero-request-charge policy from **28 → 29 actions** (**34 → 35** with optional S3 checks). `iam:GetLoginProfile` inspects only whether a console password login profile exists (it never reads passwords and carries **\$0** incremental AWS API charges). Existing users with a custom read-only role should add `iam:GetLoginProfile` to their policy (or update from `infra/aws-clarity-readonly-role.yaml` / `aws-clarity policy`). If `iam:GetLoginProfile` is missing, AWS Clarity degrades safely—marking affected IAM users and `IAM-009` as **`INCOMPLETE` (`CHECK_FAILED`)** with the health score withheld and reporting `iam:GetLoginProfile` as a `MISSING` permission, **never** falsely marking the user `HEALTHY`.

@@ -231,4 +231,45 @@ const emptyAnchors = [...setupSrc.matchAll(/<a\b[^>]*>([\s\S]*?)<\/a>/g)].filter
 );
 assert.equal(emptyAnchors.length, 0, "SetupScreen.jsx must contain zero empty <a> anchors");
 
+// 11. v1.1.7: Guard against absolute zero-cost AWS API claims in user-visible frontend source & bundles
+const FORBIDDEN_FRONTEND_COST_CLAIMS = [
+  "$0 AWS API fees",
+  "$0 AWS API request charges",
+  "(+$0 fees)",
+  "without incurring AWS API request fees",
+  "free read-only APIs",
+  'costNote: "Free ',
+  "zero billable AWS API",
+];
+const frontendCostCheckedFiles = [
+  "src/pages/SetupScreen.jsx",
+  "src/pages/DashboardScreen.jsx",
+  "src/components/CoverageModal.jsx",
+  "src/components/TrustModal.jsx",
+  "src/utils/constants.js",
+  "src/data/demoScanData.js",
+];
+for (const rel of frontendCostCheckedFiles) {
+  const srcText = fs.readFileSync(path.join(frontendRoot, rel), "utf8").replace(/\s+/g, " ");
+  for (const phrase of FORBIDDEN_FRONTEND_COST_CLAIMS) {
+    assert.ok(
+      !srcText.toLowerCase().includes(phrase.toLowerCase()),
+      `${rel} must not contain absolute zero-cost claim: ${phrase}`
+    );
+  }
+}
+if (fs.existsSync(distIndexPath)) {
+  const assetsDir = path.join(frontendRoot, "dist", "assets");
+  const jsFiles = fs.readdirSync(assetsDir).filter((f) => f.endsWith(".js"));
+  for (const file of jsFiles) {
+    const bundle = fs.readFileSync(path.join(assetsDir, file), "utf8");
+    for (const phrase of FORBIDDEN_FRONTEND_COST_CLAIMS.slice(0, 5)) {
+      assert.ok(
+        !bundle.toLowerCase().includes(phrase.toLowerCase()),
+        `Production bundle ${file} must not contain absolute zero-cost claim: ${phrase}`
+      );
+    }
+  }
+}
+
 console.log("All local-first privacy, report import, sanitization, CSP, and coverage invariants passed.");
