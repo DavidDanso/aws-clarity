@@ -2,9 +2,9 @@ import concurrent.futures
 import json
 import re
 import urllib.parse
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 from exceptions import ScannerError
-from utils import mask_access_key_id
+from utils import mask_access_key_id, redact_credential_strings
 
 _AWS_ACCOUNT_OR_ARN_RE = re.compile(r"^(?:\*|\d{12}|arn:aws[a-z-]*:(?:iam|sts)::\d{12}:[^\s]+)$")
 
@@ -248,18 +248,45 @@ def _inspect_user(iam, user):
             docs[policy_name] = _minimize_inline_policy_doc(policy_doc_resp.get("PolicyDocument", {}))
         return docs
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+    def fetch_login_profile():
+        try:
+            iam.get_login_profile(UserName=user_name)
+            return True
+        except ClientError as e:
+            code = e.response.get("Error", {}).get("Code", "")
+            if code == "NoSuchEntity":
+                return False
+            raise
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=5) as ex:
+        f_login_profile = ex.submit(fetch_login_profile)
         f_mfa = ex.submit(fetch_mfa)
         f_keys = ex.submit(fetch_keys)
         f_attached = ex.submit(fetch_attached)
         f_inline = ex.submit(fetch_inline)
 
         try:
+            has_login_profile = f_login_profile.result()
+        except ClientError as e:
+            code = e.response.get("Error", {}).get("Code", "AWS error")
+            has_login_profile = None
+            assessment_errors["IAM-009"] = (
+                f"Could not inspect console login profile (iam:GetLoginProfile): {code} ({redact_credential_strings(str(e))})"
+            )
+        except (BotoCoreError, TimeoutError, OSError) as e:
+            has_login_profile = None
+            assessment_errors["IAM-009"] = (
+                f"Could not inspect console login profile (iam:GetLoginProfile): {type(e).__name__} ({redact_credential_strings(str(e))})"
+            )
+
+        try:
             mfa_devices = f_mfa.result()
         except ClientError as e:
             code = e.response.get("Error", {}).get("Code", "AWS error")
             mfa_devices = None
-            assessment_errors["IAM-009"] = f"Could not inspect MFA devices: {code}"
+            prev_err = assessment_errors.get("IAM-009")
+            mfa_msg = f"Could not inspect MFA devices: {code}"
+            assessment_errors["IAM-009"] = f"{prev_err}; {mfa_msg}" if prev_err else mfa_msg
 
         try:
             access_keys = f_keys.result()
@@ -285,10 +312,11 @@ def _inspect_user(iam, user):
             assessment_errors["IAM-011"] = f"{prev_err}; {inline_msg}" if prev_err else inline_msg
 
         # IAM-009 requires knowing whether a non-console user with 0 MFA devices has admin policies.
-        # If policy inspection failed and no console sign-in was recorded, fail closed instead of false PASSED.
+        # If policy inspection failed and no console access was confirmed, fail closed instead of false PASSED.
         if (
             isinstance(mfa_devices, list)
             and len(mfa_devices) == 0
+            and has_login_profile is not True
             and user.get("PasswordLastUsed") is None
             and (attached_managed_policies is None or inline_policies is None)
             and "IAM-009" not in assessment_errors
@@ -311,6 +339,7 @@ def _inspect_user(iam, user):
             "path": user.get("Path", "/"),
             "create_date": user.get("CreateDate"),
             "password_last_used": user.get("PasswordLastUsed"),
+            "has_login_profile": has_login_profile,
             "mfa_devices_count": len(mfa_devices) if isinstance(mfa_devices, list) else None,
             "access_keys": access_keys,
             "attached_managed_policies": attached_managed_policies,

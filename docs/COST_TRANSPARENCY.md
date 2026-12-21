@@ -30,14 +30,14 @@ Users need only a workstation with Python 3.10+, AWS CLI v2, and their existing 
 
 ### Default Scan (9 Services — \$0 AWS API Request Pricing)
 
-The default `aws-clarity scan` runs only **28 AWS control-plane read actions** that carry **\$0 per-request AWS API charges**:
+The default `aws-clarity scan` runs only **29 AWS control-plane read actions** that carry **\$0 per-request AWS API charges**:
 - `sts:GetCallerIdentity` *(plus `sts:AssumeRole` only when `--role-arn` is explicitly passed)*
 - `ec2:DescribeRegions`, `DescribeInstances`, `DescribeAddresses`, `DescribeSecurityGroups`, `DescribeVpcs`, `DescribeInternetGateways`, `DescribeNatGateways`, `DescribeVolumes`, `DescribeSnapshots`
-- `iam:ListRoles`, `ListRolePolicies`, `GetRolePolicy`, `ListAttachedRolePolicies`, `ListUsers`, `ListMFADevices`, `ListAccessKeys`, `ListAttachedUserPolicies`, `ListUserPolicies`, `GetUserPolicy`
+- `iam:ListRoles`, `ListRolePolicies`, `GetRolePolicy`, `ListAttachedRolePolicies`, `ListUsers`, `GetLoginProfile`, `ListMFADevices`, `ListAccessKeys`, `ListAttachedUserPolicies`, `ListUserPolicies`, `GetUserPolicy` *(AWS IAM is a core account feature provided at no additional charge; `iam:GetLoginProfile` carries \$0 incremental per-request fees — verified 2026-12-20)*
 - `lambda:ListFunctions`
 - `rds:DescribeDBInstances`
 - `dynamodb:ListTables`, `DescribeTable`
-- `cloudwatch:DescribeAlarms`, `logs:DescribeLogGroups`
+- `cloudwatch:DescribeAlarms`, `logs:DescribeLogGroups` *(CloudWatch's published API pricing bills `GetMetricData`/`GetInsightRuleReport` and `GetMetricStatistics`/`ListMetrics` beyond 1,000,000 Always-Free requests/month; AWS Clarity never calls those APIs. Even if `DescribeAlarms` were conservatively pooled under CloudWatch's 1,000,000 monthly Always-Free API request allowance, a 32-region scan uses 32 requests — \$0.00 under normal usage, or ~\$0.00032 only for very high-volume enterprise accounts already exceeding 1,000,000 CloudWatch API requests/month.)*
 - `cloudtrail:DescribeTrails`, `GetTrailStatus`
 
 *(Note: AWS can change service pricing at any time; verify current AWS pricing documentation if running at large enterprise scale.)*
@@ -53,8 +53,10 @@ AWS S3 standard list pricing *(verified 2026-12-02)* bills S3 Standard `LIST`/`P
 
 ---
 
-## 3. Pricing Sources (Verified 2026-12-02)
+## 3. Pricing Sources (Verified 2026-12-20)
 
+- **AWS IAM Pricing / FAQs (No Additional Charge for Standard IAM APIs including `GetLoginProfile`):** https://aws.amazon.com/iam/faqs/
+- **Amazon CloudWatch Pricing (API Requests & 1,000,000 Always-Free Tier):** https://aws.amazon.com/cloudwatch/pricing/
 - **Amazon CloudFront Pricing (Always-Free Tier & Pay-As-You-Go):** https://aws.amazon.com/cloudfront/pricing/
 - **Amazon S3 Pricing (Standard Requests & Free Tier):** https://aws.amazon.com/s3/pricing/
 - **GitHub Pages Usage Limits:** https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits

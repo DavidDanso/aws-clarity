@@ -19,9 +19,9 @@ With **AWS Clarity Local-First**:
 - **Credentials stay with you:** Uses your local AWS CLI / IAM Identity Center (`aws sso login`) credentials. Never asks for permanent AWS access keys or vendor cross-account trust relationships.
 - **Inventory stays local:** The CLI talks directly to official AWS endpoints and writes `aws-clarity-report.json` locally (`0600`).
 - **Offline browser viewing:** The static website parses imported reports strictly in memory and enforces `Content-Security-Policy: connect-src 'none'` on production builds—no report uploads, no analytics, no central database.
-- **Cost-conscious by default:** Default scans run **9 zero-request-charge AWS control-plane services** (28 actions) and skip S3 (`SKIPPED_OPTIONAL`) unless you explicitly opt in (`--include-s3-checks`) after reviewing S3 API pricing.
+- **Cost-conscious by default:** Default scans run **9 zero-request-charge AWS control-plane services** (29 actions) and skip S3 (`SKIPPED_OPTIONAL`) unless you explicitly opt in (`--include-s3-checks`) after reviewing S3 API pricing.
 
-> **Current release:** The hardened **`v1.1.5`** local CLI scanner (read-only API allowlist, root-account block, pre-scan confirmation, symlink-safe atomic `0600` report writing, SHA-256 checksums, and GitHub Actions SLSA build provenance) is published on [GitHub Releases (`v1.1.5`)](https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.5). Avoid the older `v1.0.0` release, which predates these hardening controls. (`aws-clarity` is distributed via GitHub Releases and source checkout—not PyPI.)
+> **Current release:** The hardened **`v1.1.6`** local CLI scanner (read-only API allowlist, root-account block, pre-scan confirmation, symlink-safe atomic `0600` report writing, SHA-256 checksums, and GitHub Actions SLSA build provenance) is published on [GitHub Releases (`v1.1.6`)](https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.6). Avoid the older `v1.0.0` release, which predates these hardening controls. (`aws-clarity` is distributed via GitHub Releases and source checkout—not PyPI.)
 >
 > **Honest security note:** Local-first eliminates vendor backend exposure, but no software can guarantee zero breach risk. Protect your workstation and local report files, review the source code and IAM permissions before running against production, and verify `SHA256SUMS.txt` checksums before installing published releases.
 
@@ -39,7 +39,7 @@ AWS Clarity is designed to be transparent about what it checks and what it does 
 - **CloudTrail Organizations & CloudTrail Lake:** Checks account-local trails via `DescribeTrails(includeShadowTrails=False)` and `GetTrailStatus`; does not detect AWS Organizations management-account trails or CloudTrail Lake Event Data Stores.
 - **Regional time budget:** Default scans enforce a 90-second total budget; timed-out or inaccessible regions mark coverage `INCOMPLETE` and withhold the health score (use `--regions` for large accounts).
 - **Heuristic `INFO` findings:** Seven rules (`EC2-001`, `NAT-002`, `S3-004`, `LAM-001`, `DDB-002`, `SNAP-001`, `CW-002`) are non-penalizing (`0` score impact) review notes for patterns that are often legitimate.
-- **Optional S3 AWS request fees:** Default scans use 28 free control-plane read APIs (`$0` AWS API fees). Opting in to S3 (`--include-s3-checks`) calls `s3:ListAllMyBuckets` plus 5 `GetBucket*` APIs per bucket, which may incur small AWS S3 LIST/GET request charges outside your 12-month S3 Free Tier.
+- **Optional S3 AWS request fees:** Default scans use 29 free control-plane read APIs (`$0` AWS API fees). Opting in to S3 (`--include-s3-checks`) calls `s3:ListAllMyBuckets` plus 5 `GetBucket*` APIs per bucket, which may incur small AWS S3 LIST/GET request charges outside your 12-month S3 Free Tier.
 - **What the health score does not mean:** The numeric score summarizes only AWS Clarity's supported v1 rules and available evidence—it is **not** a security certification, compliance audit, or guarantee of account security.
 
 ### Security Assurance and Limitations
@@ -70,15 +70,15 @@ aws --version
 aws configure list-profiles
 
 # 1. Install the local CLI
-# Option A (published release wheel — verify SHA256SUMS.txt first from v1.1.5 on GitHub Releases,
+# Option A (published release wheel — verify SHA256SUMS.txt first from v1.1.6 on GitHub Releases,
 #           then run from your download folder, e.g. `cd ~/Downloads`):
 python3 -m venv ~/.aws-clarity
-~/.aws-clarity/bin/pip install ./aws_clarity-1.1.5-py3-none-any.whl
+~/.aws-clarity/bin/pip install ./aws_clarity-1.1.6-py3-none-any.whl
 ~/.aws-clarity/bin/aws-clarity version
-# (If `pipx` is installed: `pipx install ./aws_clarity-1.1.5-py3-none-any.whl` and `aws-clarity version`)
+# (If `pipx` is installed: `pipx install ./aws_clarity-1.1.6-py3-none-any.whl` and `aws-clarity version`)
 #
-# Option B (source checkout — builds from Git instead of the checksummed v1.1.5 wheel):
-git clone https://github.com/DavidDanso/aws-clarity.git
+# Option B (source checkout — builds from Git instead of the checksummed v1.1.6 wheel):
+git clone --depth 1 https://github.com/DavidDanso/aws-clarity.git
 cd aws-clarity
 python3 -m venv ~/.aws-clarity
 ~/.aws-clarity/bin/pip install .
@@ -101,9 +101,9 @@ aws sts get-caller-identity --profile my-profile
 ~/.aws-clarity/bin/aws-clarity scan --profile my-profile --include-s3-checks --output aws-clarity-report.json
 ```
 
-*(Windows PowerShell virtual environment: from your download folder, run `py -m venv "$HOME\.aws-clarity"`, `& "$HOME\.aws-clarity\Scripts\pip.exe" install .\aws_clarity-1.1.5-py3-none-any.whl`, and `& "$HOME\.aws-clarity\Scripts\aws-clarity.exe" version`. See [Getting Started](./docs/GETTING_STARTED.md) for full Windows and CloudFormation role instructions.)*
+*(Windows PowerShell virtual environment: from your download folder, run `py -m venv "$HOME\.aws-clarity"`, `& "$HOME\.aws-clarity\Scripts\pip.exe" install .\aws_clarity-1.1.6-py3-none-any.whl`, and `& "$HOME\.aws-clarity\Scripts\aws-clarity.exe" version`. See [Getting Started](./docs/GETTING_STARTED.md) for full Windows and CloudFormation role instructions.)*
 
-Then open the deployed AWS Clarity dashboard at **https://dmydkbmdw1lzr.cloudfront.net** (or run `cd frontend && npm run dev` locally for development) and drop `aws-clarity-report.json`—you can even turn off your Wi-Fi before dropping the file—or click **Live Demo** to inspect synthetic sample data with zero AWS credentials.
+Then open the deployed AWS Clarity dashboard at **https://dmydkbmdw1lzr.cloudfront.net** (or run `cd frontend && npm run dev` locally for development) and drop `aws-clarity-report.json`—you can even turn off your Wi-Fi before dropping the file—or click **Explore the demo, no AWS needed** to inspect synthetic sample data with zero AWS credentials.
 
 ---
 
@@ -112,9 +112,10 @@ Then open the deployed AWS Clarity dashboard at **https://dmydkbmdw1lzr.cloudfro
 | Document | Description |
 | --- | --- |
 | [Getting Started & Installation](./docs/GETTING_STARTED.md) | Local CLI install, AWS SSO/profile usage, `doctor`/`scan`/`policy`, Scan Diff, and team workflow |
-| [IAM Permissions](./docs/IAM_PERMISSIONS.md) | Exact 28 zero-cost default actions & 6 optional S3 actions (action-by-action purpose and cost) |
+| [IAM Permissions](./docs/IAM_PERMISSIONS.md) | Exact 29 zero-cost default actions & 6 optional S3 actions (action-by-action purpose and cost) |
 | [Supported Services & Rules](./docs/SUPPORTED_SERVICES_AND_RULES.md) | 10 AWS services, 17 resource types, 43 deterministic rules, health score formula, and limitations |
 | [Security & Privacy Architecture](./docs/SECURITY_AND_PRIVACY.md) | Network behaviour, CSP `connect-src 'none'`, import validation, sanitized sharing, and honest boundaries |
+| [10-Minute Independent Audit Guide](./docs/AUDIT.md) | Step-by-step independent audit checklist for permissions, read-only guardrails, CSP, and build provenance |
 | [Cost Transparency](./docs/COST_TRANSPARENCY.md) | Verified \$0 static hosting options & full customer-side AWS API pricing audit |
 | [Troubleshooting](./docs/TROUBLESHOOTING.md) | SSO tokens, missing permissions, optional S3 checks, and report import errors |
 | [Infrastructure Migration Plan](./docs/INFRASTRUCTURE_MIGRATION.md) | Safe decommissioning plan for legacy hosted Lambda/API Gateway/DynamoDB infrastructure |

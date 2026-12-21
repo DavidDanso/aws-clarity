@@ -641,7 +641,7 @@ class TestAllRegionsAndIncompleteCoverage(unittest.TestCase):
         js_block = const_js.split("IAM_POLICY_ACTIONS = [")[1].split("];")[0]
         js_actions = re.findall(r'"([a-z0-9]+:[A-Za-z0-9]+)"', js_block)
 
-        self.assertEqual(len(cli_actions), 34)
+        self.assertEqual(len(cli_actions), 35)
         self.assertEqual(cli_actions, js_actions)
         self.assertNotIn("s3:ListBucket", cli_actions)
         self.assertNotIn("s3:GetBucketVersioning", cli_actions)

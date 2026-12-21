@@ -1194,8 +1194,8 @@ class TestDoctorScopeExplanation(unittest.TestCase):
             "unavailable_services": [],
             "untested_actions": [],
             "summary": {
-                "total_actions": 34,
-                "passed": 28,
+                "total_actions": 35,
+                "passed": 29,
                 "missing": 0,
                 "unavailable": 0,
                 "not_tested": 0,

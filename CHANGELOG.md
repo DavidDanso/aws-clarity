@@ -3,6 +3,27 @@
 All notable changes to AWS Clarity are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.1.6] — 2026-12-20
+
+> **Upgrade Note for Existing Users (Read-Only IAM Policy):** `v1.1.6` adds one strictly read-only AWS IAM API call, `iam:GetLoginProfile`, bringing the default zero-request-charge policy from **28 → 29 actions** (**34 → 35** with optional S3 checks). `iam:GetLoginProfile` inspects only whether a console password login profile exists (it never reads passwords and carries **\$0** incremental AWS API charges). Existing users with a custom read-only role should add `iam:GetLoginProfile` to their policy (or update from `infra/aws-clarity-readonly-role.yaml` / `aws-clarity policy`). If `iam:GetLoginProfile` is missing, AWS Clarity degrades safely—marking affected IAM users and `IAM-009` as **`INCOMPLETE` (`CHECK_FAILED`)** with the health score withheld and reporting `iam:GetLoginProfile` as a `MISSING` permission, **never** falsely marking the user `HEALTHY`.
+
+### Must-Fix Audit Remediations
+- **`F-08` (IAM-009 Console MFA Accuracy):** Updated `backend/scanner/iam.py` and `backend/scanner/misconfig.py` to call `iam:GetLoginProfile` so IAM users with a console password and `0` MFA devices trigger `CRITICAL` (`IAM-009`) even when `PasswordLastUsed` is `None` (never signed in yet). `NoSuchEntity` is handled cleanly as a normal non-console user (`has_login_profile: False`), while `AccessDenied`, throttling, 5xx, or timeouts fail closed to `CHECK_FAILED` / `INCOMPLETE` with the health score withheld. Added `iam:GetLoginProfile` to `backend/api_guard.py` (29 default / 35 total), `aws-clarity doctor`, `infra/aws-clarity-readonly-role.yaml`, `frontend/src/utils/constants.js`, and documentation.
+- **`F-15` (Multi-Permission Service `AccessDenied` Attribution):** Fixed `_SERVICE_OWN_PERMISSIONS` in `backend/lambda_handler.py` to split comma-separated permission strings so genuine `AccessDenied` failures on `S3`, `IAM`, `DynamoDB`, and `CloudTrail` are accurately classified as `MISSING` rather than `UNAVAILABLE`.
+- **`F-07` (Throttling, 5xx & Scan-Budget Timeout Attribution):** Gated `MISSING` permission status and `required_permission` behind `_is_authorization_denial_message()` in `backend/lambda_handler.py` and `backend/local_engine.py` so throttling (`ThrottlingException`), transient AWS 5xx (`ServiceUnavailable`, `InternalError`), and scan-budget `TIMED_OUT` failures report `UNAVAILABLE` with `required_permission: null`. Updated `frontend/src/utils/coverageSummary.js` and `frontend/src/components/CoverageModal.jsx` to render `Required IAM action(s)` strictly when `category === "PERMISSION_DENIED"`.
+- **`F-01` (Responsive Feedback Button Layout):** Replaced the fixed bottom-right `Feedback` overlay in `frontend/src/App.jsx` with an in-flow `frontend/src/components/FeedbackMenu.jsx` footer control in `SetupScreen.jsx` and `DashboardScreen.jsx` (verified with zero overlap and zero menu clipping at `1280`, `1024`, `768`, and `390` viewport widths).
+
+### Quick Wins & Polish
+- **`F-05` (CLI & Doc Alignment):** Aligned `aws-clarity policy` default output with `scan`/`doctor` (29 zero-cost default actions; `--include-s3-checks` for 35 actions; `--zero-cost-only` retained for compatibility); updated `IAM-009`/`IAM-010` verify text from `"re-scan in AWS Clarity"` to `aws-clarity scan` + import; unified `"Explore the demo, no AWS needed"` wording; added `--ignore-missing` to `shasum` commands in `SECURITY.md` and `.github/workflows/ci-release.yml`; added `docs/AUDIT.md` to `README.md`; refreshed `docs/THREAT_MODEL.md`.
+- **`F-12` (Unicode Bidi Hardening):** Stripped Unicode bidirectional override/isolate characters (`U+202A`–`U+202E`, `U+2066`–`U+2069`, `U+200E`, `U+200F`) in `backend/utils.py` and `frontend/src/utils/reportImporter.js`.
+- **`F-09` (Rule Interaction Accuracy):** Marked `SG-002`–`SG-004` as `SUPERSEDED` (instead of `PASSED`) when `SG-001` (`IpProtocol: "-1"`) fires so they never appear under "Verified Passing Checks"; replaced `break` in `IAM-005` so `IAM-008` continues evaluating subsequent trust statements.
+- **`F-17` (CloudWatch Cost Disclosure):** Added a footnote in `docs/COST_TRANSPARENCY.md` explaining Amazon CloudWatch's 1,000,000 requests/month Always-Free API request pool for very high-volume accounts.
+- **`F-14` (Shallow Source Clone):** Recommended `git clone --depth 1` in `README.md` Option B.
+- **`F-06` (Copy Singularization):** Singularized `"1 action"` vs `"N actions"` in `frontend/src/pages/SetupScreen.jsx` and verified zero empty `<a>` anchors.
+- **`F-16` (Deterministic Ordering):** Sorted `resources[*]` by `(region, id)`, `coverage.scanner_statuses` by `(service, key, region)`, and `coverage.failures` deterministically in `backend/local_engine.py`.
+
+---
+
 ## [1.1.5] — 2026-12-20
 
 ### VPC-001 Cross-Service Dependency Classification

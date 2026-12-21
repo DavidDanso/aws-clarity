@@ -6,6 +6,7 @@ import TrustModal from "../components/TrustModal";
 import CoverageModal from "../components/CoverageModal";
 import ScoreModal from "../components/ScoreModal";
 import ChecksCatalogModal from "../components/ChecksCatalogModal";
+import FeedbackMenu from "../components/FeedbackMenu";
 import {
   RESOURCE_COLLECTION_KEYS,
   RESOURCE_TYPE_LABELS,
@@ -945,6 +946,11 @@ export default function DashboardScreen({
             </>
           )}
         </main>
+
+        <footer className="mt-10 pt-5 border-t border-slate-800/70 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-400">
+          <span>AWS Clarity · Local-only · Zero report uploads</span>
+          <FeedbackMenu variant="dashboard" />
+        </footer>
       </div>
 
       {/* MODALS & INSPECTION DRAWER */}

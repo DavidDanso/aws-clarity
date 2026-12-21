@@ -154,7 +154,7 @@ export default function TrustModal({ isOpen, onClose, dataControls = null }) {
                       : "bg-slate-950 border-slate-800 text-slate-400"
                   }`}
                 >
-                  28 Actions (Default)
+                  29 Actions (Default)
                 </button>
                 <button
                   type="button"
@@ -165,7 +165,7 @@ export default function TrustModal({ isOpen, onClose, dataControls = null }) {
                       : "bg-slate-950 border-slate-800 text-slate-400"
                   }`}
                 >
-                  34 Actions (With Optional S3)
+                  35 Actions (With Optional S3)
                 </button>
               </div>
               <div className="flex flex-wrap items-center gap-2">

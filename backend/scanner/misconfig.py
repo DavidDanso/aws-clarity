@@ -373,9 +373,9 @@ RULE_METADATA = {
         "resource_type": "iam_user",
         "severity": "CRITICAL",
         "category": "Security Risk",
-        "what_it_checks": "Checks whether an IAM user with console sign-in activity or administrative access has MFA enabled.",
-        "what_found": "IAM user with console or privileged access has 0 MFA devices registered.",
-        "what_checked": "Inspected IAM ListUsers PasswordLastUsed, attached policies, and ListMFADevices.",
+        "what_it_checks": "Checks whether an IAM user with a console password login profile (iam:GetLoginProfile) or administrative access has MFA enabled.",
+        "what_found": "IAM user with console password or privileged access has 0 MFA devices registered.",
+        "what_checked": "Inspected IAM GetLoginProfile, ListUsers PasswordLastUsed, attached policies, and ListMFADevices.",
     },
     "IAM-010": {
         "name": "Long-Lived Active IAM Access Key (>90 Days)",
@@ -785,6 +785,14 @@ def _missing_rule_fields(raw: dict, rule_id: str) -> list[str]:
             return ["runtime"]
         return []
 
+    if rule_id == "IAM-009":
+        missing = []
+        if "mfa_devices_count" not in raw or raw["mfa_devices_count"] is None:
+            missing.append("mfa_devices_count")
+        if "has_login_profile" in raw and raw["has_login_profile"] is None:
+            missing.append("has_login_profile")
+        return missing
+
     return [
         field
         for field in RULE_REQUIRED_FIELDS.get(rule_id, ())
@@ -797,9 +805,16 @@ def _has_rule_evidence(raw: dict, rule_id: str) -> bool:
     return not _missing_rule_fields(raw, rule_id)
 
 
-def _assessment(rule_ids: list[str], raw: dict, issues: list[dict], rule_errors: dict | None = None) -> dict:
-    """Return explicit per-rule evaluation states (PASSED / REVIEW / VIOLATED / CHECK_FAILED)."""
+def _assessment(
+    rule_ids: list[str],
+    raw: dict,
+    issues: list[dict],
+    rule_errors: dict | None = None,
+    superseded_rules: dict | None = None,
+) -> dict:
+    """Return explicit per-rule evaluation states (PASSED / REVIEW / VIOLATED / SUPERSEDED / CHECK_FAILED)."""
     rule_errors = rule_errors or {}
+    superseded_rules = superseded_rules or {}
     results = []
     for rule_id in rule_ids:
         missing = _missing_rule_fields(raw, rule_id)
@@ -814,6 +829,8 @@ def _assessment(rule_ids: list[str], raw: dict, issues: list[dict], rule_errors:
             status, reason = "VIOLATED", None
         elif matching_issues:
             status, reason = "REVIEW", None
+        elif rule_id in superseded_rules:
+            status, reason = "SUPERSEDED", superseded_rules[rule_id]
         else:
             status, reason = "PASSED", None
         check = {"rule_id": rule_id, "status": status}
@@ -1030,6 +1047,7 @@ def evaluate(
                 continue
 
             issues = []
+            superseded_rules = {}
 
             # ------------------------------------------------------------------
             # S3 Buckets
@@ -1176,6 +1194,10 @@ def evaluate(
                                 verify="Inspect inbound rules in EC2 Console and re-scan in AWS Clarity to confirm SG-001 is resolved.",
                                 resource=r,
                             ))
+                            for sub_rule in ("SG-002", "SG-003", "SG-004"):
+                                superseded_rules[sub_rule] = (
+                                    "Superseded by SG-001 (all inbound protocols and ports open to the internet)."
+                                )
                         elif eff_from is not None and eff_to is not None:
                             if is_tcp and eff_from <= 22 <= eff_to:
                                 port_range = "22" if eff_from == eff_to else f"{eff_from}-{eff_to}"
@@ -1698,6 +1720,7 @@ def evaluate(
                         trust_statements = [trust_statements]
 
                     role_own_account = account_id or _extract_account_from_principal(raw.get("arn", ""))
+                    seen_public_trust = False
 
                     for stmt in trust_statements:
                         if stmt.get("Effect") != "Allow":
@@ -1714,17 +1737,19 @@ def evaluate(
                             or "*" in svc_list
                         )
                         if is_public and not has_trust_condition:
-                            issues.append(_issue(
-                                rule_id="IAM-005",
-                                severity="CRITICAL",
-                                title="IAM role trust policy allows anyone (*)",
-                                why="A trust policy with Principal: * and no scoping condition allows any external AWS account to assume this role.",
-                                evidence={"Role": role_name, "Principal": "*", "Condition": "None"},
-                                fix="Inventory legitimate callers via CloudTrail first, then edit IAM → Roles → Trust relationships and replace Principal: '*' with the exact AWS account ID, role ARN, or service principal.",
-                                verify="Confirm Principal: '*' is removed in Trust relationships, then re-scan in AWS Clarity.",
-                                resource=r,
-                            ))
-                            break
+                            if not seen_public_trust:
+                                seen_public_trust = True
+                                issues.append(_issue(
+                                    rule_id="IAM-005",
+                                    severity="CRITICAL",
+                                    title="IAM role trust policy allows anyone (*)",
+                                    why="A trust policy with Principal: * and no scoping condition allows any external AWS account to assume this role.",
+                                    evidence={"Role": role_name, "Principal": "*", "Condition": "None"},
+                                    fix="Inventory legitimate callers via CloudTrail first, then edit IAM → Roles → Trust relationships and replace Principal: '*' with the exact AWS account ID, role ARN, or service principal.",
+                                    verify="Confirm Principal: '*' is removed in Trust relationships, then re-scan in AWS Clarity.",
+                                    resource=r,
+                                ))
+                            continue
 
                         if aws_list:
                             condition = stmt.get("Condition") or {}
@@ -1797,8 +1822,22 @@ def evaluate(
                             ):
                                 has_admin_inline = True
 
-                # IAM-009: Console user or admin user without MFA
-                if mfa_count == 0 and (raw.get("password_last_used") is not None or has_admin_policy or has_admin_inline):
+                # IAM-009: Console user (via GetLoginProfile) or direct admin user without MFA
+                has_login_profile = raw.get("has_login_profile")
+                has_console_access = (
+                    has_login_profile is True
+                    or (has_login_profile is not False and raw.get("password_last_used") is not None)
+                )
+                if mfa_count == 0 and (has_console_access or has_admin_policy or has_admin_inline):
+                    console_evidence = (
+                        str(raw.get("password_last_used"))
+                        if raw.get("password_last_used") is not None
+                        else (
+                            "Console password enabled (never signed in)"
+                            if has_login_profile is True
+                            else "Admin privileges"
+                        )
+                    )
                     issues.append(_issue(
                         rule_id="IAM-009",
                         severity="CRITICAL",
@@ -1807,10 +1846,10 @@ def evaluate(
                         evidence={
                             "User": user_name,
                             "MFADevices": "0",
-                            "ConsoleActivity": str(raw.get("password_last_used") or "Admin privileges"),
+                            "ConsoleActivity": console_evidence,
                         },
                         fix="Open IAM → Users → Select User → Security credentials → Assign MFA device (hardware key or authenticator app). For non-human automation users, migrate to short-lived IAM roles.",
-                        verify="Confirm at least one MFA device is active for this user, then re-scan in AWS Clarity.",
+                        verify="Confirm at least one MFA device is active for this user, then re-run `aws-clarity scan` and import the new report.",
                         resource=r,
                     ))
 
@@ -1841,7 +1880,7 @@ def evaluate(
                             why="Key age alone does not mean a key is compromised, but long-lived static credentials carry a larger blast radius if ever leaked. Rotating keys or migrating to temporary IAM roles reduces exposure.",
                             evidence={"User": user_name, "KeysOver90Days": ", ".join(stale_keys)},
                             fix="Do NOT delete an active key immediately—doing so can break scripts or CI pipelines. Create a replacement key (or migrate the workload to an IAM role), update all dependent applications, deactivate the old key first to confirm nothing breaks, and then delete it.",
-                            verify="Re-scan in AWS Clarity after replacing and removing active keys older than 90 days.",
+                            verify="Re-run `aws-clarity scan` and import the new report after replacing and removing active keys older than 90 days.",
                             resource=r,
                         ))
 
@@ -1960,7 +1999,7 @@ def evaluate(
                     unique_issues.append(issue)
 
             r["issues"] = unique_issues
-            assessment = _assessment(rule_ids, raw, unique_issues, rule_errors)
+            assessment = _assessment(rule_ids, raw, unique_issues, rule_errors, superseded_rules)
             r["assessment"] = assessment
 
             has_crit = any(i["severity"] == "CRITICAL" for i in unique_issues)

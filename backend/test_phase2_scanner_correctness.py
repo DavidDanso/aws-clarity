@@ -124,9 +124,9 @@ class TestPhase2RuleCorrectnessAndRegressions(unittest.TestCase):
         for item in catalog:
             self.assertEqual(item["severity"], RULE_METADATA[item["id"]]["severity"])
 
-        # IAM policy & allowlist unchanged (28 default / 34 with S3)
-        self.assertEqual(len(api_guard.get_allowed_iam_actions(include_s3=False)), 28)
-        self.assertEqual(len(api_guard.get_allowed_iam_actions(include_s3=True)), 34)
+        # IAM policy & allowlist updated (29 default / 35 with S3)
+        self.assertEqual(len(api_guard.get_allowed_iam_actions(include_s3=False)), 29)
+        self.assertEqual(len(api_guard.get_allowed_iam_actions(include_s3=True)), 35)
 
     def test_security_group_protocol_normalization_and_omitted_tcp_ports(self):
         sgs = [
@@ -329,6 +329,10 @@ class TestPhase2RuleCorrectnessAndRegressions(unittest.TestCase):
             return p
 
         mock_iam.get_paginator.side_effect = _pag
+        mock_iam.get_login_profile.side_effect = ClientError(
+            {"Error": {"Code": "NoSuchEntity", "Message": "Login profile not found"}},
+            "GetLoginProfile",
+        )
         sess = MagicMock()
         sess.client.return_value = mock_iam
         scanned_users = iam.scan_users(sess)

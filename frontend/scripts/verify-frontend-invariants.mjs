@@ -19,10 +19,10 @@ import { extractAccountIdFromArn } from "../src/utils/connectionStorage.js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const frontendRoot = path.resolve(__dirname, "..");
 
-// 1. IAM policy invariants: 28 default zero-cost actions + 6 optional S3 actions = 34 total
-assert.equal(DEFAULT_ZERO_COST_IAM_ACTIONS.length, 28, "Expected 28 zero-cost default IAM actions");
+// 1. IAM policy invariants: 29 default zero-cost actions + 6 optional S3 actions = 35 total
+assert.equal(DEFAULT_ZERO_COST_IAM_ACTIONS.length, 29, "Expected 29 zero-cost default IAM actions");
 assert.equal(OPTIONAL_S3_IAM_ACTIONS.length, 6, "Expected 6 optional S3 IAM actions");
-assert.equal(IAM_POLICY_ACTIONS.length, 34, "Expected 34 total IAM actions");
+assert.equal(IAM_POLICY_ACTIONS.length, 35, "Expected 35 total IAM actions");
 assert.ok(!IAM_POLICY_ACTIONS.includes("s3:ListBucket"), "s3:ListBucket must not be requested");
 assert.ok(!IAM_POLICY_ACTIONS.includes("s3:GetObject"), "s3:GetObject must not be requested");
 assert.ok(!IAM_POLICY_ACTIONS.includes("s3:GetBucketVersioning"), "Unused s3:GetBucketVersioning must not be requested");
@@ -80,6 +80,30 @@ assert.equal(({}).polluted, undefined, "Prototype must not be polluted");
 assert.equal(imported.imported_locally, true);
 assert.equal(imported.is_demo, false);
 assert.equal(imported.resources.vpcs[0].name, "prod-vpc");
+
+// 3b. F-12: Unicode bidi override/isolate characters must be stripped on import
+const bidiPayload = JSON.stringify({
+  schema_version: "aws-clarity-report/v1",
+  account_id: "123456789012",
+  regions: ["us-east-1"],
+  coverage: { status: "COMPLETE", services_skipped_optional: ["S3"], failures: [] },
+  resources: {
+    security_groups: [
+      {
+        id: "sg-bidi1",
+        name: "sg-\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\u200e\u200ftest",
+        type: "security_group",
+        service: "EC2",
+        status: "HEALTHY",
+        region: "us-east-1",
+        assessment: { status: "COMPLETE", checks: [{ rule_id: "SG-001", status: "PASSED" }] },
+        issues: [],
+      },
+    ],
+  },
+});
+const importedBidi = parseLocalAssessmentReport(bidiPayload);
+assert.equal(importedBidi.resources.security_groups[0].name, "sg-test", "Unicode bidi chars must be stripped");
 
 // 4. Optional S3 check status is SKIPPED_OPTIONAL (never PASSED or HEALTHY)
 const s3Check = SECURITY_CHECKS.find((c) => c.id === "S3-002");
@@ -185,5 +209,26 @@ const setupSrc = fs.readFileSync(path.join(frontendRoot, "src", "pages", "SetupS
 assert.ok(!trustSrc.includes("AWS access keys, secret keys"), "TrustModal must not claim Access Key IDs are never accessed");
 assert.ok(trustSrc.includes("masked in reports"), "TrustModal must disclose masked IAM Access Key IDs");
 assert.ok(setupSrc.includes("sanitized resource Name tags"), "SetupScreen must disclose sanitized Name tag collection");
+
+// 9. F-01: Feedback control must NOT be rendered as a fixed viewport overlay covering pagination/content
+const appSrc = fs.readFileSync(path.join(frontendRoot, "src", "App.jsx"), "utf8");
+assert.ok(
+  !appSrc.includes("fixed bottom-4 right-4"),
+  "App.jsx must not pin the Feedback button as a fixed bottom-right overlay"
+);
+assert.ok(
+  fs.existsSync(path.join(frontendRoot, "src", "components", "FeedbackMenu.jsx")),
+  "FeedbackMenu.jsx must exist as an in-flow footer control"
+);
+
+// 10. F-06: Singularize "1 action" in SetupScreen service matrix and ensure no empty <a> tags exist
+assert.ok(
+  !setupSrc.includes("({grp.actions.length} actions)"),
+  "SetupScreen.jsx must singularize '1 action' instead of hardcoding 'actions'"
+);
+const emptyAnchors = [...setupSrc.matchAll(/<a\b[^>]*>([\s\S]*?)<\/a>/g)].filter(
+  (m) => m[1].replace(/<[^>]+>/g, "").trim().length === 0
+);
+assert.equal(emptyAnchors.length, 0, "SetupScreen.jsx must contain zero empty <a> anchors");
 
 console.log("All local-first privacy, report import, sanitization, CSP, and coverage invariants passed.");

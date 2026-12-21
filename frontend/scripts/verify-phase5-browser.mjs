@@ -379,7 +379,7 @@ try {
   await page.locator('button:has-text("Continue to Connect AWS")').click();
   assert.equal(await page.locator("#step-2-trigger").getAttribute("aria-expanded"), "true");
   const step2Text = await page.locator("#step-2-panel").innerText();
-  assert.ok(step2Text.includes("nine supported AWS service groups using 28 read-only AWS permissions"));
+  assert.ok(step2Text.includes("nine supported AWS service groups using 29 read-only AWS permissions"));
   await page.locator('button:has-text("Need to configure read-only AWS access?")').click();
   assert.ok((await page.locator("#step-2-panel").innerText()).includes("Recommended: use a dedicated read-only role first"));
 

@@ -24,7 +24,17 @@ function stripControlChars(str, maxLen = 4096) {
   const limit = Math.min(str.length, maxLen);
   for (let i = 0; i < limit; i++) {
     const code = str.charCodeAt(i);
-    if ((code >= 0 && code <= 8) || code === 11 || code === 12 || (code >= 14 && code <= 31) || code === 127) {
+    if (
+      (code >= 0 && code <= 8) ||
+      code === 11 ||
+      code === 12 ||
+      (code >= 14 && code <= 31) ||
+      code === 127 ||
+      code === 0x200e ||
+      code === 0x200f ||
+      (code >= 0x202a && code <= 0x202e) ||
+      (code >= 0x2066 && code <= 0x2069)
+    ) {
       continue;
     }
     out += str[i];
@@ -176,7 +186,7 @@ export function parseLocalAssessmentReport(rawText, fileSizeBytes = null) {
   if (safe.is_demo === true) {
     throw new Error(
       "Demo fixtures cannot be imported as real AWS account assessments. " +
-        "Next: Use 'Explore Live Demo' on the home screen to inspect sample data."
+        "Next: Use 'Explore the demo, no AWS needed' on the home screen to inspect sample data."
     );
   }
 

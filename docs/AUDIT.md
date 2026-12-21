@@ -22,7 +22,7 @@ All credential resolution uses the standard AWS SDK (`boto3`) provider chain on 
 
 Every AWS API call in the local CLI passes through **`backend/api_guard.py`** (`ALLOWED_AWS_OPERATIONS` + `GuardedClient`). The IAM policy returned by `aws-clarity policy` is derived directly from `api_guard.get_allowed_iam_actions()` so runtime calls and documented permissions cannot drift.
 
-- **Default zero-request-charge scope (9 services, 28 actions):**
+- **Default zero-request-charge scope (9 services, 29 actions):**
   - **STS / Account (`backend/local_engine.py`):** `sts:GetCallerIdentity` *(plus `sts:AssumeRole` isolated strictly to `create_local_session()` when `--role-arn` is explicitly passed)*
   - **EC2 (`backend/lambda_handler.py`, `backend/scanner/ec2.py`, `elastic_ip.py`, `security_group.py`):** `ec2:DescribeRegions`, `ec2:DescribeInstances`, `ec2:DescribeAddresses`, `ec2:DescribeSecurityGroups`
   - **VPC (`backend/scanner/vpcs.py`, `internet_gateways.py`, `nat_gateways.py`):** `ec2:DescribeVpcs`, `ec2:DescribeInternetGateways`, `ec2:DescribeNatGateways`
@@ -52,7 +52,7 @@ All 15 collectors live in `backend/scanner/` and extract explicit field allowlis
 ## D. How Read-Only Behavior Is Enforced
 
 1. **Client-layer runtime enforcement (`backend/api_guard.py` + `backend/utils.py:CachedSession`):** Every boto3 client created by `run_doctor()` and `run_local_scan()` is wrapped in `GuardedClient`, which intercepts calls at **both** the botocore `before-call.*.*` event hook and the Python method/paginator proxy. Any AWS mutation (`terminate_instances`, `delete_bucket`, etc.), any unlisted read (`get_object`, `get_secret_value`, `describe_tags`), and any S3 operation when `include_s3=False` raises `DisallowedAWSOperationError` before any network call.
-2. **1:1 IAM policy parity:** `build_policy_document()` in `backend/local_engine.py`, `infra/aws-clarity-readonly-role.yaml`, and `frontend/src/utils/constants.js` are tested for exact 28/34-action parity.
+2. **1:1 IAM policy parity:** `build_policy_document()` in `backend/local_engine.py`, `infra/aws-clarity-readonly-role.yaml`, and `frontend/src/utils/constants.js` are tested for exact 29/35-action parity.
 3. **Static AST audit & zero-telemetry test:** `backend/test_phase1_hardening.py` parses the AST of every local scanner file to assert zero mutating AWS method names and hooks `socket.getaddrinfo` / `urllib.request.urlopen` to verify zero non-AWS network destinations.
 
 ---

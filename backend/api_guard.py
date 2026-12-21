@@ -34,7 +34,7 @@ class AllowedOperation:
     optional_s3: bool = False
 
 
-# Single source of truth for all 34 scan/doctor IAM permissions (28 default + 6 optional S3).
+# Single source of truth for all 35 scan/doctor IAM permissions (29 default + 6 optional S3).
 # Order matches `build_policy_document()` and `frontend/src/utils/constants.js` 1:1.
 ALLOWED_AWS_OPERATIONS: tuple[AllowedOperation, ...] = (
     AllowedOperation(
@@ -253,6 +253,16 @@ ALLOWED_AWS_OPERATIONS: tuple[AllowedOperation, ...] = (
         iam_action="iam:ListUsers",
         purpose="List IAM users and console PasswordLastUsed metadata",
         data_sensitivity="Medium (usernames, ARNs, PasswordLastUsed; never reads passwords/tags)",
+        possible_charges="Free AWS IAM call ($0)",
+    ),
+    AllowedOperation(
+        service="iam",
+        operation="GetLoginProfile",
+        method_name="get_login_profile",
+        collector="scanner.iam._inspect_user",
+        iam_action="iam:GetLoginProfile",
+        purpose="Check whether an IAM user has a console password login profile (IAM-009; never returns password)",
+        data_sensitivity="Low (boolean console-password existence only; AWS never returns password hashes)",
         possible_charges="Free AWS IAM call ($0)",
     ),
     AllowedOperation(

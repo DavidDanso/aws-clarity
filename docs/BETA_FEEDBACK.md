@@ -1,6 +1,6 @@
-# AWS Clarity — Open Public Beta Feedback & Evaluation Guide (`v1.1.5`)
+# AWS Clarity — Open Public Beta Feedback & Evaluation Guide (`v1.1.6`)
 
-Thank you for trying **AWS Clarity `v1.1.5`** during our **open, self-selected public beta**. Participation and feedback are completely voluntary—and honest, critical feedback is welcome even if you only explored the Live Demo or ran into a blocker during installation, authentication, or scanning.
+Thank you for trying **AWS Clarity `v1.1.6`** during our **open, self-selected public beta**. Participation and feedback are completely voluntary—and honest, critical feedback is welcome even if you only explored the Live Demo or ran into a blocker during installation, authentication, or scanning.
 
 - **Open Beta Tester Guide:** [docs/BETA_TESTER_GUIDE.md](./BETA_TESTER_GUIDE.md)
 - **Open Beta Operations Plan:** [docs/BETA_OPERATIONS_PLAN.md](./BETA_OPERATIONS_PLAN.md)
@@ -9,7 +9,7 @@ Thank you for trying **AWS Clarity `v1.1.5`** during our **open, self-selected p
 
 > **Account Choice, Scope & Operational Safety Reminder:**
 > - **Account choice:** You may test any **commercial AWS account (`arn:aws:...`)** you own or are explicitly authorized to assess (personal, development, staging, startup, production, or authorized company accounts). A sandbox account is recommended for first-time users, but is **not mandatory**.
-> - **Scope & permissions:** AWS Clarity supports **10 AWS services overall**—**9 default service groups** assessed by default (**28 default read-only IAM actions**, zero request charges) plus **S3 as the optional tenth service** (**6 optional S3 metadata actions**, disabled by default; **34 total IAM actions** when explicitly enabled with `--include-s3-checks`; **no S3 object-content access**).
+> - **Scope & permissions:** AWS Clarity supports **10 AWS services overall**—**9 default service groups** assessed by default (**29 default read-only IAM actions**, zero request charges) plus **S3 as the optional tenth service** (**6 optional S3 metadata actions**, disabled by default; **35 total IAM actions** when explicitly enabled with `--include-s3-checks`; **no S3 object-content access**).
 > - **Read-only ≠ zero operational risk:** Real AWS API calls can still encounter **throttling or service-side limits**. Coverage depends on granted permissions, supported services, account configuration, and selected regions; incomplete coverage is disclosed honestly (`INCOMPLETE`, health score withheld). AWS Clarity is **not** an exhaustive audit, penetration test, or compliance certification.
 > - **Local-first & zero telemetry:** The CLI runs locally, the static website parses imported JSON strictly in browser memory (`CSP connect-src 'none'`), and there are no report uploads or telemetry.
 
@@ -32,7 +32,7 @@ Before sharing any feedback, logs, or screenshots, **remove all sensitive accoun
 Please evaluate AWS Clarity across all 10 areas below. Short, direct answers (including what broke or felt confusing) are far more valuable than polite summaries.
 
 ### 1. Installation
-- Could you download, verify (`SHA256SUMS.txt` / `gh attestation verify`), and install `v1.1.5` smoothly on your OS (`macOS` / `Linux` / `Windows`)?
+- Could you download, verify (`SHA256SUMS.txt` / `gh attestation verify`), and install `v1.1.6` smoothly on your OS (`macOS` / `Linux` / `Windows`)?
 - Which method did you use (`venv` + wheel, `pipx` + wheel, or source checkout)? Did any step fail or feel unnecessarily complex?
 
 ### 2. Authentication
@@ -47,7 +47,7 @@ Please evaluate AWS Clarity across all 10 areas below. Short, direct answers (in
 - Did `aws-clarity scan` discover the expected resources across your targeted region(s)?
 - Was the pre-scan confirmation prompt clear and appropriately detailed?
 - Did you hit any timeouts, unexpected errors, or confusing progress output?
-- Did you test default scanning (9 default service groups, 28 default read-only actions, S3 skipped as `SKIPPED_OPTIONAL`) only, or also explicitly enable optional S3 metadata checks (`--include-s3-checks`, 6 additional S3 actions / 34 total)?
+- Did you test default scanning (9 default service groups, 29 default read-only actions, S3 skipped as `SKIPPED_OPTIONAL`) only, or also explicitly enable optional S3 metadata checks (`--include-s3-checks`, 6 additional S3 actions / 35 total)?
 
 ### 5. Findings
 - Were the reported findings (`CRITICAL`, `WARNING`, `UNUSED`, `INFO`) accurate and useful for your account?
@@ -68,7 +68,7 @@ Please evaluate AWS Clarity across all 10 areas below. Short, direct answers (in
 
 ### 8. Trust & Privacy
 - Did you clearly understand what stays strictly local on your computer/browser and what is never transmitted?
-- Did the read-only permission model (28 default read-only actions across 9 default service groups + 6 optional S3 metadata actions disabled by default = 34 total when enabled, zero S3 object-content access), optional S3 cost disclosures, operational-risk disclosures (throttling / coverage limits), and `connect-src 'none'` CSP give you sufficient confidence (or what felt missing)?
+- Did the read-only permission model (29 default read-only actions across 9 default service groups + 6 optional S3 metadata actions disabled by default = 35 total when enabled, zero S3 object-content access), optional S3 cost disclosures, operational-risk disclosures (throttling / coverage limits), and `connect-src 'none'` CSP give you sufficient confidence (or what felt missing)?
 
 ### 9. Usability
 - What was confusing, unnecessary, broken, clipped/awkward on your screen size, or missing?
@@ -84,12 +84,12 @@ Please evaluate AWS Clarity across all 10 areas below. Short, direct answers (in
 You can return this completed template directly to the maintainer or open a sanitized [GitHub Issue](https://github.com/DavidDanso/aws-clarity/issues/new?template=feature_request.md):
 
 ```markdown
-## AWS Clarity v1.1.5 Beta Feedback (Sanitized)
+## AWS Clarity v1.1.6 Beta Feedback (Sanitized)
 
 **Environment (no secrets or full account IDs):**
 - OS & shell: (e.g., macOS 15 zsh / Ubuntu 24.04 bash / Windows 11 PowerShell)
 - Python version: (e.g., 3.12.x)
-- Install method: (venv + v1.1.5 wheel / pipx + wheel / source)
+- Install method: (venv + v1.1.6 wheel / pipx + wheel / source)
 - Auth method: (AWS SSO profile / IAM user profile / --role-arn / MFA profile / Demo only)
 - Account type: (Personal / Sandbox / Dev / Staging / Startup / Production / Authorized company account / Demo only)
 - Scope tested: (e.g., single region / all enabled regions / optional S3 checks yes/no)
@@ -134,7 +134,7 @@ Because AWS Clarity enforces zero telemetry and zero analytics, open-beta progre
 | 3 | Production website visits | `Unknown` | `0` | Voluntary reports only (no website analytics added) |
 | 4 | Live Demo usage | `Not attempted` | `0` | Voluntary feedback only |
 | 5 | CLI installation attempts | `Not attempted` | `0` | Voluntary feedback / GitHub issues |
-| 6 | Successful installations (`v1.1.5`) | `Not attempted` | `0` | Voluntary feedback confirming `v1.1.5` install |
+| 6 | Successful installations (`v1.1.6`) | `Not attempted` | `0` | Voluntary feedback confirming `v1.1.6` install |
 | 7 | Authentication attempts & outcomes | `Not attempted` | `0` | Voluntary feedback / issues (profile/SSO vs. `--role-arn` vs. MFA) |
 | 8 | Completed assessments | `Not attempted` | `0` | Voluntary feedback confirming completed local scan |
 | 9 | Successful report imports | `Not attempted` | `0` | Voluntary feedback confirming browser import |

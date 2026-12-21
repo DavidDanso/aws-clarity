@@ -1,9 +1,9 @@
-# AWS Clarity — Open Public Beta Tester Guide (`v1.1.5`)
+# AWS Clarity — Open Public Beta Tester Guide (`v1.1.6`)
 
-Thank you for exploring **AWS Clarity `v1.1.5`** during our **open, self-selected public beta**. You do not need to take our word for how it works—you can inspect the permissions, review the open-source architecture, explore the synthetic Live Demo without connecting AWS, and decide independently whether you want to test the local CLI.
+Thank you for exploring **AWS Clarity `v1.1.6`** during our **open, self-selected public beta**. You do not need to take our word for how it works—you can inspect the permissions, review the open-source architecture, explore the synthetic Live Demo without connecting AWS, and decide independently whether you want to test the local CLI.
 
 - **Production Dashboard & Live Demo (Static Website):** [https://dmydkbmdw1lzr.cloudfront.net](https://dmydkbmdw1lzr.cloudfront.net)
-- **Published Scanner Release (`v1.1.5`):** [https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.5](https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.5)
+- **Published Scanner Release (`v1.1.6`):** [https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.6](https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.6)
 - **Exact Read-Only IAM Permissions:** [docs/IAM_PERMISSIONS.md](./IAM_PERMISSIONS.md)
 - **Customer Read-Only IAM Role Template (CloudFormation):** [infra/aws-clarity-readonly-role.yaml](../infra/aws-clarity-readonly-role.yaml)
 - **Voluntary Feedback Guide & Template:** [docs/BETA_FEEDBACK.md](./BETA_FEEDBACK.md)
@@ -20,7 +20,7 @@ Thank you for exploring **AWS Clarity `v1.1.5`** during our **open, self-selecte
 ## 1. What AWS Clarity Does — and Does Not Do
 
 ### What AWS Clarity Does
-- **Local-first, read-only CLI scanner (`aws-clarity` `v1.1.5`):** Runs directly on your workstation using your existing AWS CLI profile, IAM Identity Center (AWS SSO) session, or customer-owned read-only IAM role. Every AWS API call is restricted by a client-layer allowlist ([`backend/api_guard.py`](../backend/api_guard.py)).
+- **Local-first, read-only CLI scanner (`aws-clarity` `v1.1.6`):** Runs directly on your workstation using your existing AWS CLI profile, IAM Identity Center (AWS SSO) session, or customer-owned read-only IAM role. Every AWS API call is restricted by a client-layer allowlist ([`backend/api_guard.py`](../backend/api_guard.py)).
 - **Local JSON report generation:** Writes a local `aws-clarity-report/v1` JSON report to your machine (with owner-only `0600` permissions on POSIX systems and symlink-safe atomic file writes).
 - **Local-only browser dashboard:** Opens your local JSON report strictly in browser memory at [https://dmydkbmdw1lzr.cloudfront.net](https://dmydkbmdw1lzr.cloudfront.net), enforced by a strict Content Security Policy (`connect-src 'none'`).
 - **Interactive synthetic Live Demo:** Lets you explore the dashboard with clearly labelled synthetic data (`000000000000`) before connecting any AWS account.
@@ -39,10 +39,10 @@ Thank you for exploring **AWS Clarity `v1.1.5`** during our **open, self-selecte
 
 ### Supported AWS Partition
 - **Standard commercial AWS partition (`aws`, `arn:aws:...`) only.**
-- AWS GovCloud (`aws-us-gov`), AWS China (`aws-cn`), and isolated partitions (`aws-iso`, `aws-eusc`) are **not supported** in `v1.1.5` and are rejected before scanning.
+- AWS GovCloud (`aws-us-gov`), AWS China (`aws-cn`), and isolated partitions (`aws-iso`, `aws-eusc`) are **not supported** in `v1.1.6` and are rejected before scanning.
 
 ### Supported Services (v1)
-AWS Clarity v1 supports **10 AWS services overall** (**9 default service groups** assessed by default using **28 zero-request-charge read-only IAM actions**, plus **S3 as the optional tenth service**, disabled by default), covering **17 resource types** and **43 deterministic rules** (plus the `CT-000` account-level CloudTrail advisory). Enabling optional S3 checks (`--include-s3-checks`) adds **6 optional S3 metadata actions** (**34 total IAM actions** when enabled) and grants **no S3 object-content access** (`s3:ListBucket` / `s3:GetObject` are never requested):
+AWS Clarity v1 supports **10 AWS services overall** (**9 default service groups** assessed by default using **29 zero-request-charge read-only IAM actions**, plus **S3 as the optional tenth service**, disabled by default), covering **17 resource types** and **43 deterministic rules** (plus the `CT-000` account-level CloudTrail advisory). Enabling optional S3 checks (`--include-s3-checks`) adds **6 optional S3 metadata actions** (**35 total IAM actions** when enabled) and grants **no S3 object-content access** (`s3:ListBucket` / `s3:GetObject` are never requested):
 
 | Service | Default / Optional | Resource Types Checked |
 | --- | --- | --- |
@@ -94,15 +94,15 @@ aws configure list-profiles
 
 ---
 
-## 4. Download, Verify Checksums & Provenance, and Install (`v1.1.5`)
+## 4. Download, Verify Checksums & Provenance, and Install (`v1.1.6`)
 
-> **Distribution note:** `aws-clarity` `v1.1.5` is distributed via GitHub Releases (not PyPI). Do not install `v1.0.0`, which predates the read-only API allowlist, root-account refusal, and pre-scan confirmation.
+> **Distribution note:** `aws-clarity` `v1.1.6` is distributed via GitHub Releases (not PyPI). Do not install `v1.0.0`, which predates the read-only API allowlist, root-account refusal, and pre-scan confirmation.
 
-### Step 4.1 — Download `v1.1.5` Release Assets
-Download `aws_clarity-1.1.5-py3-none-any.whl` and `SHA256SUMS.txt` from the [GitHub Release `v1.1.5`](https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.5):
+### Step 4.1 — Download `v1.1.6` Release Assets
+Download `aws_clarity-1.1.6-py3-none-any.whl` and `SHA256SUMS.txt` from the [GitHub Release `v1.1.6`](https://github.com/DavidDanso/aws-clarity/releases/tag/v1.1.6):
 
-- **Wheel:** `https://github.com/DavidDanso/aws-clarity/releases/download/v1.1.5/aws_clarity-1.1.5-py3-none-any.whl`
-- **SHA-256 Manifest:** `https://github.com/DavidDanso/aws-clarity/releases/download/v1.1.5/SHA256SUMS.txt`
+- **Wheel:** `https://github.com/DavidDanso/aws-clarity/releases/download/v1.1.6/aws_clarity-1.1.6-py3-none-any.whl`
+- **SHA-256 Manifest:** `https://github.com/DavidDanso/aws-clarity/releases/download/v1.1.6/SHA256SUMS.txt`
 
 ### Step 4.2 — Verify SHA-256 Checksum and Build Provenance
 Before installing, verify download integrity against `SHA256SUMS.txt`:
@@ -120,16 +120,16 @@ Before installing, verify download integrity against `SHA256SUMS.txt`:
 - **Windows (PowerShell):**
   ```powershell
   Set-Location "$HOME\Downloads"
-  (Get-FileHash .\aws_clarity-1.1.5-py3-none-any.whl -Algorithm SHA256).Hash.ToLower()
+  (Get-FileHash .\aws_clarity-1.1.6-py3-none-any.whl -Algorithm SHA256).Hash.ToLower()
   Get-Content .\SHA256SUMS.txt
   ```
-  Compare the 64-character hex digest printed by PowerShell against the `aws_clarity-1.1.5-py3-none-any.whl` entry in `SHA256SUMS.txt`.
+  Compare the 64-character hex digest printed by PowerShell against the `aws_clarity-1.1.6-py3-none-any.whl` entry in `SHA256SUMS.txt`.
 
 - **Optional cryptographic provenance check (if GitHub CLI `gh` is installed):**
   ```bash
-  gh attestation verify aws_clarity-1.1.5-py3-none-any.whl --repo DavidDanso/aws-clarity
+  gh attestation verify aws_clarity-1.1.6-py3-none-any.whl --repo DavidDanso/aws-clarity
   ```
-  *(A SHA-256 checksum verifies download integrity against the release manifest; `gh attestation verify` verifies GitHub Actions SLSA build provenance tied to tag `v1.1.5`.)*
+  *(A SHA-256 checksum verifies download integrity against the release manifest; `gh attestation verify` verifies GitHub Actions SLSA build provenance tied to tag `v1.1.6`.)*
 
 ### Step 4.3 — Install in an Isolated Virtual Environment
 
@@ -137,26 +137,26 @@ Before installing, verify download integrity against `SHA256SUMS.txt`:
   ```bash
   cd ~/Downloads
   python3 -m venv ~/.aws-clarity
-  ~/.aws-clarity/bin/pip install ./aws_clarity-1.1.5-py3-none-any.whl
+  ~/.aws-clarity/bin/pip install ./aws_clarity-1.1.6-py3-none-any.whl
   ~/.aws-clarity/bin/aws-clarity --version
   ```
 - **Windows PowerShell (`venv`, no `pipx` required):**
   ```powershell
   Set-Location "$HOME\Downloads"
   py -m venv "$HOME\.aws-clarity"
-  & "$HOME\.aws-clarity\Scripts\pip.exe" install .\aws_clarity-1.1.5-py3-none-any.whl
+  & "$HOME\.aws-clarity\Scripts\pip.exe" install .\aws_clarity-1.1.6-py3-none-any.whl
   & "$HOME\.aws-clarity\Scripts\aws-clarity.exe" --version
   ```
 - **Optional `pipx` (if already installed):**
   ```bash
   cd ~/Downloads
-  pipx install ./aws_clarity-1.1.5-py3-none-any.whl
+  pipx install ./aws_clarity-1.1.6-py3-none-any.whl
   aws-clarity --version
   ```
 
 Expected version output:
 ```text
-aws-clarity 1.1.5 (local-first, read-only, zero telemetry)
+aws-clarity 1.1.6 (local-first, read-only, zero telemetry)
 ```
 
 *(Examples below write `aws-clarity` for brevity; substitute `~/.aws-clarity/bin/aws-clarity` or `& "$HOME\.aws-clarity\Scripts\aws-clarity.exe"` if you used `venv`.)*
@@ -173,7 +173,7 @@ Choose the authentication option that fits your AWS setup:
    aws sts get-caller-identity --profile my-readonly-profile
    ```
 2. **Dedicated customer-owned least-privilege read-only IAM role (recommended for strict least privilege):**
-   - Inspect the exact **28 default read-only IAM actions** across the 9 default service groups via `aws-clarity policy --zero-cost-only` (or all **34 IAM actions** including the 6 optional S3 metadata actions via `aws-clarity policy`) and review [docs/IAM_PERMISSIONS.md](./IAM_PERMISSIONS.md).
+   - Inspect the exact **29 default read-only IAM actions** across the 9 default service groups via `aws-clarity policy` (or all **35 IAM actions** including the 6 optional S3 metadata actions via `aws-clarity policy --include-s3-checks`) and review [docs/IAM_PERMISSIONS.md](./IAM_PERMISSIONS.md).
    - Optionally deploy [`infra/aws-clarity-readonly-role.yaml`](../infra/aws-clarity-readonly-role.yaml) in your own target commercial AWS account using an **exact IAM user ARN or IAM role ARN** as `TrustedPrincipalArn` (leave `IncludeS3Checks=false` initially).
    - Assume it locally with `--role-arn`:
      ```bash
@@ -198,7 +198,7 @@ aws-clarity doctor --profile my-readonly-profile
 Review the output for missing permissions, expired SSO sessions, or network/region reachability issues.
 
 ### Step 6.2 — Run a Default Zero-Request-Charge Scan
-Run the default scan (**9 default zero-request-charge service groups** using **28 default read-only IAM actions**; S3, the optional tenth supported service, is disabled by default and marked `SKIPPED_OPTIONAL`):
+Run the default scan (**9 default zero-request-charge service groups** using **29 default read-only IAM actions**; S3, the optional tenth supported service, is disabled by default and marked `SKIPPED_OPTIONAL`):
 
 ```bash
 aws-clarity scan --profile my-readonly-profile --output aws-clarity-report.json
@@ -245,7 +245,7 @@ If you later choose to evaluate S3 bucket configuration (`S3-002` through `S3-00
 aws-clarity scan --profile my-readonly-profile --include-s3-checks --output aws-clarity-report.json
 ```
 
-- **Exact API calls (6 optional S3 metadata actions; 34 total IAM actions when explicitly enabled):** `1 × s3:ListAllMyBuckets` (LIST) plus `5 × GetBucket*` metadata calls per bucket (`GetBucketLocation`, `GetBucketPolicyStatus`, `GetBucketAcl`, `GetEncryptionConfiguration`, `GetBucketPublicAccessBlock`). Never grants or calls S3 object-content or object-listing operations (`s3:ListBucket` or `s3:GetObject`).
+- **Exact API calls (6 optional S3 metadata actions; 35 total IAM actions when explicitly enabled):** `1 × s3:ListAllMyBuckets` (LIST) plus `5 × GetBucket*` metadata calls per bucket (`GetBucketLocation`, `GetBucketPolicyStatus`, `GetBucketAcl`, `GetEncryptionConfiguration`, `GetBucketPublicAccessBlock`). Never grants or calls S3 object-content or object-listing operations (`s3:ListBucket` or `s3:GetObject`).
 - **Possible AWS request charges:** Outside an account's 12-month S3 Free Tier (2,000 LIST / 20,000 GET requests/month), standard AWS list pricing is `$0.005 / 1,000 LIST` and `$0.0004 / 1,000 GET` requests (for example, `~$0.00004` for 20 buckets). The CLI prompts for explicit confirmation before running S3 checks.
 
 ---

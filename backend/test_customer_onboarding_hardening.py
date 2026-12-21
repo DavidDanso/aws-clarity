@@ -2,7 +2,7 @@
 
 Covers:
   1. Partition-aware IAM Role ARN validation (aws, aws-us-gov, aws-cn vs invalid inputs).
-  2. CloudFormation template syntax, exact 28/6/34 permission parity, TrustedPrincipalArn
+  2. CloudFormation template syntax, exact 29/6/35 permission parity, TrustedPrincipalArn
      backward-compatibility & account-root delegation warning, and ExternalId condition logic.
   3. Local CLI ExternalId non-substitution and MFA shared-config profile invocation without
      duplicate AssumeRole calls.
@@ -193,9 +193,9 @@ class TestCustomerCloudFormationTemplateHardening(unittest.TestCase):
         default_actions = re.findall(r"^\s*-\s+([a-z0-9-]+:[A-Za-z0-9*]+)\s*$", default_block, re.MULTILINE)
         s3_actions = re.findall(r"^\s*-\s+([a-z0-9-]+:[A-Za-z0-9*]+)\s*$", s3_block, re.MULTILINE)
 
-        self.assertEqual(len(default_actions), 28)
+        self.assertEqual(len(default_actions), 29)
         self.assertEqual(len(s3_actions), 6)
-        self.assertEqual(len(set(default_actions) | set(s3_actions)), 34)
+        self.assertEqual(len(set(default_actions) | set(s3_actions)), 35)
         self.assertEqual(default_actions, local_engine.build_policy_document(include_s3=False)["Statement"][0]["Action"])
         self.assertEqual(
             set(default_actions) | set(s3_actions),

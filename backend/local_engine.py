@@ -51,6 +51,7 @@ from lambda_handler import (
     _deduplicate_resources,
     _derive_service_permission_checks,
     _get_regional_scanners,
+    _is_authorization_denial_message,
     _is_connectivity_error_message,
     _resolve_check_failure_permission,
     _scan_region_batch_local,
@@ -77,7 +78,7 @@ LOCAL_BOTO_CONFIG = Config(
 )
 
 REPORT_SCHEMA_VERSION = "aws-clarity-report/v1"
-CLI_VERSION = "1.1.5"
+CLI_VERSION = "1.1.6"
 
 # Derived directly from `api_guard.ALLOWED_AWS_OPERATIONS` so runtime guard & IAM policy never drift.
 DEFAULT_ZERO_COST_IAM_ACTIONS = get_allowed_iam_actions(include_s3=False)
@@ -398,7 +399,7 @@ def _minimize_report_resources_post_eval(resources: dict) -> None:
 
 
 # Explicit audit matrix mapping all 10 supported AWS services to their exact IAM actions
-# (27 service-level default actions + 1 STS identity action = 28 default, plus 6 optional S3 = 34 total).
+# (28 service-level default actions + 1 STS identity action = 29 default, plus 6 optional S3 = 35 total).
 DOCTOR_SERVICE_ACTION_MATRIX: dict[str, tuple[str, ...]] = {
     "EC2": (
         "ec2:DescribeRegions",
@@ -425,6 +426,7 @@ DOCTOR_SERVICE_ACTION_MATRIX: dict[str, tuple[str, ...]] = {
         "iam:GetRolePolicy",
         "iam:ListAttachedRolePolicies",
         "iam:ListUsers",
+        "iam:GetLoginProfile",
         "iam:ListMFADevices",
         "iam:ListAccessKeys",
         "iam:ListAttachedUserPolicies",
@@ -984,6 +986,13 @@ def _probe_service_actions(
                         break
 
         if user_name:
+            res_login_profile, _ = _probe_single_action(
+                "iam:GetLoginProfile",
+                lambda: iam_client.get_login_profile(UserName=user_name),
+                service="IAM",
+                resource_dependent=True,
+                benign_error_codes=frozenset({"NoSuchEntity"}),
+            )
             res_mfa, _ = _probe_single_action(
                 "iam:ListMFADevices",
                 lambda: iam_client.list_mfa_devices(UserName=user_name, MaxItems=1),
@@ -1034,6 +1043,7 @@ def _probe_service_actions(
                 if res_users["status"] != "PASSED"
                 else "No IAM users found in account; cannot test user-dependent IAM actions without inventing a username."
             )
+            res_login_profile = _not_tested_action("IAM", "iam:GetLoginProfile", no_user_reason)
             res_mfa = _not_tested_action("IAM", "iam:ListMFADevices", no_user_reason)
             res_keys = _not_tested_action("IAM", "iam:ListAccessKeys", no_user_reason)
             res_att_user_pols = _not_tested_action("IAM", "iam:ListAttachedUserPolicies", no_user_reason)
@@ -1046,6 +1056,7 @@ def _probe_service_actions(
             res_get_role_pol,
             res_att_role_pols,
             res_users,
+            res_login_profile,
             res_mfa,
             res_keys,
             res_att_user_pols,
@@ -1133,7 +1144,7 @@ def run_doctor(
 ) -> dict:
     """Verify active AWS identity, enabled regions, and read-only IAM actions truthfully.
 
-    Probes every safe resource-independent action across the 28 default actions (plus 6
+    Probes every safe resource-independent action across the 29 default actions (plus 6
     optional S3 actions only when `include_s3_checks=True` and `confirm_s3_request_costs=True`).
     Reuses real resource identifiers discovered by preceding read-only calls to test
     resource-dependent actions without inventing identifiers; actions that cannot be tested
@@ -1320,12 +1331,15 @@ def run_local_scan(
         region_discovery = {"mode": "user_selected", "status": "COMPLETE", "count": len(target_regions)}
 
     if region_discovery.get("status") == "INCOMPLETE":
+        reg_reason = region_discovery.get("reason", "Could not list enabled regions")
         coverage_failures.append({
             "service": "EC2",
             "label": "Region Discovery",
             "region": "global",
-            "reason": region_discovery.get("reason", "Could not list enabled regions"),
-            "required_permission": "ec2:DescribeRegions",
+            "reason": reg_reason,
+            "required_permission": (
+                "ec2:DescribeRegions" if _is_authorization_denial_message(reg_reason) else None
+            ),
         })
 
     region_preview = ", ".join(target_regions[:6]) + (
@@ -1408,13 +1422,16 @@ def run_local_scan(
                     assessment_errors = _collect_assessment_errors(result)
                     if assessment_errors:
                         reason = "; ".join(f"{name}: {msg}" for name, msg in assessment_errors[:5])
-                        scanner_statuses.append(_scanner_status_entry(key, region, "INCOMPLETE", len(result), reason))
+                        req_perm = meta["permission"] if _is_authorization_denial_message(reason) else None
+                        entry = _scanner_status_entry(key, region, "INCOMPLETE", len(result), reason)
+                        entry["required_permission"] = req_perm
+                        scanner_statuses.append(entry)
                         coverage_failures.append({
                             "service": meta["service"],
                             "label": meta["label"],
                             "region": region,
                             "reason": reason,
-                            "required_permission": meta["permission"],
+                            "required_permission": req_perm,
                         })
                     else:
                         scanner_statuses.append(_scanner_status_entry(key, region, "COMPLETED", len(result)))
@@ -1423,40 +1440,42 @@ def run_local_scan(
                     state = "INCOMPLETE" if exc.resources else "FAILED"
                     raw_msg = redact_credential_strings(str(exc))
                     is_conn_err = _is_connectivity_error_message(raw_msg)
+                    is_auth_denial = _is_authorization_denial_message(raw_msg)
                     reason = (
                         f"Region {region}: endpoint connectivity could not be established ({raw_msg}; not a missing IAM permission)"
                         if is_conn_err and "not a missing iam permission" not in raw_msg.lower()
                         else raw_msg
                     )
+                    req_perm = meta["permission"] if is_auth_denial else None
                     entry = _scanner_status_entry(key, region, state, len(exc.resources), reason)
-                    if is_conn_err:
-                        entry["required_permission"] = None
+                    entry["required_permission"] = req_perm
                     scanner_statuses.append(entry)
                     coverage_failures.append({
                         "service": meta["service"],
                         "label": meta["label"],
                         "region": region,
                         "reason": reason,
-                        "required_permission": None if is_conn_err else meta["permission"],
+                        "required_permission": req_perm,
                     })
                 except Exception as exc:
                     raw_msg = redact_credential_strings(str(exc))
                     is_conn_err = _is_connectivity_error_message(raw_msg)
+                    is_auth_denial = _is_authorization_denial_message(raw_msg)
                     reason = (
                         f"Region {region}: endpoint connectivity could not be established ({raw_msg}; not a missing IAM permission)"
                         if is_conn_err and "not a missing iam permission" not in raw_msg.lower()
                         else raw_msg
                     )
+                    req_perm = meta["permission"] if is_auth_denial else None
                     entry = _scanner_status_entry(key, region, "FAILED", 0, reason)
-                    if is_conn_err:
-                        entry["required_permission"] = None
+                    entry["required_permission"] = req_perm
                     scanner_statuses.append(entry)
                     coverage_failures.append({
                         "service": meta["service"],
                         "label": meta["label"],
                         "region": region,
                         "reason": reason,
-                        "required_permission": None if is_conn_err else meta["permission"],
+                        "required_permission": req_perm,
                     })
         except concurrent.futures.TimeoutError:
             pass
@@ -1467,13 +1486,15 @@ def run_local_scan(
             future.cancel()
             meta = SCANNER_METADATA[key]
             reason = "Collector exceeded scan time budget"
-            scanner_statuses.append(_scanner_status_entry(key, region, "TIMED_OUT", 0, reason))
+            entry = _scanner_status_entry(key, region, "TIMED_OUT", 0, reason)
+            entry["required_permission"] = None
+            scanner_statuses.append(entry)
             coverage_failures.append({
                 "service": meta["service"],
                 "label": meta["label"],
                 "region": region,
                 "reason": reason,
-                "required_permission": meta["permission"],
+                "required_permission": None,
             })
     finally:
         global_executor.shutdown(wait=False, cancel_futures=True)
@@ -1516,6 +1537,18 @@ def run_local_scan(
 
     # Prune raw policy documents after evaluation so full reports remain minimal
     _minimize_report_resources_post_eval(resources)
+
+    # Sort resources, scanner_statuses, and coverage_failures deterministically (F-16)
+    for key in list(resources.keys()):
+        if isinstance(resources[key], list):
+            resources[key].sort(key=lambda item: (str(item.get("region") or ""), str(item.get("id") or "")))
+    scanner_statuses.sort(
+        key=lambda item: (
+            str(item.get("service") or ""),
+            str(item.get("key") or ""),
+            str(item.get("region") or ""),
+        )
+    )
 
     all_resources = [
         r
@@ -1584,6 +1617,15 @@ def run_local_scan(
             ),
             "verify": "Re-run `aws-clarity scan` across all enabled regions and import the new report to confirm an active multi-region CloudTrail trail appears.",
         })
+
+    coverage_failures.sort(
+        key=lambda item: (
+            str(item.get("service") or ""),
+            str(item.get("label") or ""),
+            str(item.get("region") or ""),
+            str(item.get("reason") or ""),
+        )
+    )
 
     is_incomplete = len(coverage_failures) > 0 or any(
         (r.get("assessment") or {}).get("status") == "INCOMPLETE"

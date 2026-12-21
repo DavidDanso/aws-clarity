@@ -252,8 +252,8 @@ class TestPhase1ApiAllowlistEnforcement(unittest.TestCase):
             local_engine.build_policy_document(include_s3=True)["Statement"][0]["Action"],
             api_guard.get_allowed_iam_actions(include_s3=True),
         )
-        self.assertEqual(len(api_guard.get_allowed_iam_actions(include_s3=False)), 28)
-        self.assertEqual(len(api_guard.get_allowed_iam_actions(include_s3=True)), 34)
+        self.assertEqual(len(api_guard.get_allowed_iam_actions(include_s3=False)), 29)
+        self.assertEqual(len(api_guard.get_allowed_iam_actions(include_s3=True)), 35)
 
     def test_guarded_client_blocks_mutations_and_unlisted_reads_on_real_botocore_and_mocks(self):
         # 1. Real botocore client (no network needed — guard intercepts before HTTP/endpoint call)
@@ -686,7 +686,7 @@ class TestPhase1ZeroTelemetryReadOnlyAndCfnTemplate(unittest.TestCase):
 
         self.assertEqual(cfn_default_actions, expected_default)
         self.assertEqual(set(cfn_default_actions) | set(cfn_s3_actions), set(expected_full))
-        self.assertEqual(len(cfn_default_actions), 28)
+        self.assertEqual(len(cfn_default_actions), 29)
         self.assertEqual(len(cfn_s3_actions), 6)
 
 

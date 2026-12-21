@@ -17,12 +17,13 @@ import {
 } from "../utils/reportImporter";
 import { downloadLocalFile } from "../utils/reportSanitizer";
 import TrustModal from "../components/TrustModal";
+import FeedbackMenu from "../components/FeedbackMenu";
 import DataFlowDiagram from "../components/onboarding/DataFlowDiagram";
 import SampleFindingsTeaser from "../components/onboarding/SampleFindingsTeaser";
 import GlossaryTerm from "../components/onboarding/GlossaryTerm";
 import "../styles/onboarding-v2.css";
 
-const RELEASE_VERSION = "1.1.5";
+const RELEASE_VERSION = "1.1.6";
 const RELEASE_WHEEL_FILE = `aws_clarity-${RELEASE_VERSION}-py3-none-any.whl`;
 const RELEASE_TAG_URL = `https://github.com/DavidDanso/aws-clarity/releases/tag/v${RELEASE_VERSION}`;
 const RELEASE_WHEEL_DOWNLOAD_URL = `https://github.com/DavidDanso/aws-clarity/releases/download/v${RELEASE_VERSION}/${RELEASE_WHEEL_FILE}`;
@@ -1263,7 +1264,7 @@ export default function SetupScreen({
                 <div className="ob-rule-y">
                   <InlineDisclosure
                     title="See exact resources and permissions"
-                    subtitle="Resource types for all 9 default services, 28 IAM actions, S3 exclusion, and policy JSON"
+                    subtitle="Resource types for all 9 default services, 29 IAM actions, S3 exclusion, and policy JSON"
                     isOpen={Boolean(openPanels["iam-details"])}
                     onToggle={() => togglePanel("iam-details")}
                   >
@@ -1997,7 +1998,7 @@ export default function SetupScreen({
                     <p className="font-semibold text-[var(--ob-ink)]">
                       {grp.service}{" "}
                       <span className="ob-mono text-xs font-normal text-[var(--ob-ink-subtle)]">
-                        ({grp.actions.length} actions)
+                        ({grp.actions.length} {grp.actions.length === 1 ? "action" : "actions"})
                       </span>
                     </p>
                     <p className="text-xs text-[var(--ob-ink-muted)] leading-relaxed">
@@ -2120,6 +2121,7 @@ export default function SetupScreen({
             >
               Trust &amp; Privacy Centre
             </button>
+            <FeedbackMenu variant="setup" />
           </div>
         </div>
       </footer>

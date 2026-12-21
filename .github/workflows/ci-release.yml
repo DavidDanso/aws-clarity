@@ -118,4 +118,4 @@ jobs:
         run: |
           gh release create "${GITHUB_REF_NAME}" dist-release/*.whl dist-release/*.tar.gz dist-release/SHA256SUMS.txt \
             --title "AWS Clarity ${GITHUB_REF_NAME} (Local-First Public Release)" \
-            --notes "Privacy-first local AWS scanner, SHA-256 checksums, and GitHub build provenance attestation. Verify downloads with \`shasum -a 256 -c SHA256SUMS.txt\` and \`gh attestation verify <file> --repo DavidDanso/aws-clarity\`."
+            --notes "Privacy-first local AWS scanner, SHA-256 checksums, and GitHub build provenance attestation. Verify downloads with \`shasum -a 256 -c SHA256SUMS.txt --ignore-missing\` and \`gh attestation verify <file> --repo DavidDanso/aws-clarity\`. Note: v1.1.6 adds read-only \`iam:GetLoginProfile\` (29 default actions); existing users should add it to their read-only IAM policy (if omitted, IAM-009 degrades safely to INCOMPLETE rather than HEALTHY)."
