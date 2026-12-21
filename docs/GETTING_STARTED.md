@@ -165,7 +165,7 @@ aws-clarity doctor --profile my-readonly-profile --include-s3-checks
 
 ## 4. Run a Local Read-Only Assessment (`scan`)
 
-Default scan (**9 zero-request-charge control-plane services**, S3 intentionally skipped as `SKIPPED_OPTIONAL`):
+Default scan (**9 default control-plane service groups**, with optional billable S3 checks intentionally skipped as `SKIPPED_OPTIONAL`; see [Cost Transparency](./COST_TRANSPARENCY.md) for AWS API pricing details and the CloudWatch Always-Free pool footnote):
 
 ```bash
 aws-clarity scan --profile my-readonly-profile --output aws-clarity-report.json

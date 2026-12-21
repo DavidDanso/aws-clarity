@@ -42,7 +42,7 @@ Thank you for exploring **AWS Clarity `v1.1.6`** during our **open, self-selecte
 - AWS GovCloud (`aws-us-gov`), AWS China (`aws-cn`), and isolated partitions (`aws-iso`, `aws-eusc`) are **not supported** in `v1.1.6` and are rejected before scanning.
 
 ### Supported Services (v1)
-AWS Clarity v1 supports **10 AWS services overall** (**9 default service groups** assessed by default using **29 zero-request-charge read-only IAM actions**, plus **S3 as the optional tenth service**, disabled by default), covering **17 resource types** and **43 deterministic rules** (plus the `CT-000` account-level CloudTrail advisory). Enabling optional S3 checks (`--include-s3-checks`) adds **6 optional S3 metadata actions** (**35 total IAM actions** when enabled) and grants **no S3 object-content access** (`s3:ListBucket` / `s3:GetObject` are never requested):
+AWS Clarity v1 supports **10 AWS services overall** (**9 default service groups** assessed by default using **29 read-only control-plane IAM actions** with optional S3 checks disabled, plus **S3 as the optional tenth service**, disabled by default), covering **17 resource types** and **43 deterministic rules** (plus the `CT-000` account-level CloudTrail advisory). Enabling optional S3 checks (`--include-s3-checks`) adds **6 optional S3 metadata actions** (**35 total IAM actions** when enabled) and grants **no S3 object-content access** (`s3:ListBucket` / `s3:GetObject` are never requested). See [docs/COST_TRANSPARENCY.md](./COST_TRANSPARENCY.md) for current AWS API pricing details and free-tier caveats:
 
 | Service | Default / Optional | Resource Types Checked |
 | --- | --- | --- |
@@ -53,7 +53,7 @@ AWS Clarity v1 supports **10 AWS services overall** (**9 default service groups*
 | **Lambda** | Default (`$0` APIs) | Lambda Functions |
 | **RDS** | Default (`$0` APIs) | RDS DB Instances |
 | **DynamoDB** | Default (`$0` APIs) | DynamoDB Tables |
-| **CloudWatch** | Default (`$0` APIs) | Metric Alarms, Log Groups |
+| **CloudWatch** | Default (see [Cost Transparency](./COST_TRANSPARENCY.md)*) | Metric Alarms, Log Groups |
 | **CloudTrail** | Default (`$0` APIs) | CloudTrail Trails |
 | **S3** | **Optional (`--include-s3-checks`)** | S3 Buckets (metadata only — no `s3:ListBucket` / `s3:GetObject`) |
 
@@ -197,8 +197,8 @@ aws-clarity doctor --profile my-readonly-profile
 
 Review the output for missing permissions, expired SSO sessions, or network/region reachability issues.
 
-### Step 6.2 — Run a Default Zero-Request-Charge Scan
-Run the default scan (**9 default zero-request-charge service groups** using **29 default read-only IAM actions**; S3, the optional tenth supported service, is disabled by default and marked `SKIPPED_OPTIONAL`):
+### Step 6.2 — Run a Default Read-Only Scan (S3 Disabled)
+Run the default scan (**9 default service groups** using **29 default read-only IAM actions**, with billable optional S3 checks disabled by default and marked `SKIPPED_OPTIONAL`; see [docs/COST_TRANSPARENCY.md](./COST_TRANSPARENCY.md) for AWS API pricing details):
 
 ```bash
 aws-clarity scan --profile my-readonly-profile --output aws-clarity-report.json
@@ -237,9 +237,9 @@ When complete, `aws-clarity-report.json` is written locally (`mode 0600` on macO
 
 ## 8. Optional S3 Checks and Cost Warning
 
-By default, S3 checks are **disabled** so scans make **zero** billable AWS API requests.
+By default, optional S3 checks are **disabled**, so default scans make **no billable S3 API requests** and avoid paid AWS security/billing APIs (Cost Explorer, GuardDuty, Config, Security Hub). However, AWS Clarity cannot guarantee universally zero AWS charges in every account—actual AWS API costs depend on your account usage and current AWS pricing (for example, CloudWatch's 1,000,000 Always-Free monthly API request pool in very high-volume accounts). Review [docs/COST_TRANSPARENCY.md](./COST_TRANSPARENCY.md) for the full action-by-action pricing audit and CloudWatch Always-Free pool footnote.
 
-If you later choose to evaluate S3 bucket configuration (`S3-002` through `S3-005`), opt in explicitly:
+If you later choose to evaluate S3 bucket configuration (`S3-002` through `S3-005`), opt in explicitly (optional S3 checks can incur AWS S3 LIST/GET request charges outside Free Tier):
 
 ```bash
 aws-clarity scan --profile my-readonly-profile --include-s3-checks --output aws-clarity-report.json
