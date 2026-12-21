@@ -1,7 +1,7 @@
 """Regression tests for AWS Clarity v1.1.7 cost-wording corrections."""
 
 from pathlib import Path
-import tomllib
+import re
 import unittest
 
 import aws_clarity_cli
@@ -26,8 +26,10 @@ FORBIDDEN_ABSOLUTE_COST_PHRASES = (
 
 class TestV117CostWordingGuard(unittest.TestCase):
     def test_version_consistency_v1_1_7(self):
-        pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(pyproject["project"]["version"], "1.1.7")
+        pyproject_text = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        match = re.search(r'^version\s*=\s*"([^"]+)"', pyproject_text, re.MULTILINE)
+        self.assertIsNotNone(match, "version field missing in pyproject.toml")
+        self.assertEqual(match.group(1), "1.1.7")
         self.assertEqual(local_engine.CLI_VERSION, "1.1.7")
 
     def test_cli_user_visible_source_has_no_absolute_zero_cost_claims(self):
