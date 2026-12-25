@@ -1,4 +1,4 @@
-# AWS Clarity — Threat Model (v1.1.6)
+# AWS Clarity — Threat Model (v1.1.7)
 
 > **Important Scope & Honesty Statement**
 > AWS Clarity is an independent open-source project. It has **not** undergone an independent third-party penetration test, SOC 2 audit, or security certification, and does **not** claim to be "fully secure."

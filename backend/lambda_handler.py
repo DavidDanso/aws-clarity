@@ -176,7 +176,7 @@ SCANNER_METADATA = {
 }
 
 OUT_OF_SCOPE_DISCLOSURES = [
-    {"service": "AWS Cost Explorer & Billing APIs", "reason": "Deliberately excluded to keep scanning free ($0.01/request in AWS). AWS Clarity detects idle and wasteful resources from free configuration metadata."},
+    {"service": "AWS Cost Explorer & Billing APIs", "reason": "Deliberately excluded to avoid paid API requests ($0.01/request in AWS). AWS Clarity detects idle and wasteful resources from read-only configuration metadata."},
     {"service": "Paid AWS Security Services (GuardDuty / Config / Security Hub)", "reason": "Excluded so scanning never relies on or triggers paid AWS services."},
     {"service": "Other AWS Services Beyond the 10 Supported v1 Services", "reason": "v1 intentionally focuses on EC2, VPC, S3, IAM, Lambda, RDS, DynamoDB, EBS, CloudWatch, and CloudTrail for complete, accurate inventory."},
     {"service": "Customer Data Contents", "reason": "AWS Clarity never reads S3 object contents, RDS/DynamoDB rows, Lambda source code, or CloudWatch log events."},

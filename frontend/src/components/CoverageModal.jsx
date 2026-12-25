@@ -347,7 +347,7 @@ export default function CoverageModal({
 
         <div className="p-4 border-t border-slate-800 bg-slate-900/50 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 shrink-0">
           <span className="text-[11px] text-slate-400">
-            Strictly read-only · Full API pagination · $0 AWS API fees by default (S3 opt-in)
+            Strictly read-only · Full API pagination · Optional S3 checks off by default (see Cost Transparency)
           </span>
           <button
             type="button"

@@ -23,7 +23,7 @@ import SampleFindingsTeaser from "../components/onboarding/SampleFindingsTeaser"
 import GlossaryTerm from "../components/onboarding/GlossaryTerm";
 import "../styles/onboarding-v2.css";
 
-const RELEASE_VERSION = "1.1.6";
+const RELEASE_VERSION = "1.1.7";
 const RELEASE_WHEEL_FILE = `aws_clarity-${RELEASE_VERSION}-py3-none-any.whl`;
 const RELEASE_TAG_URL = `https://github.com/DavidDanso/aws-clarity/releases/tag/v${RELEASE_VERSION}`;
 const RELEASE_WHEEL_DOWNLOAD_URL = `https://github.com/DavidDanso/aws-clarity/releases/download/v${RELEASE_VERSION}/${RELEASE_WHEEL_FILE}`;
@@ -176,7 +176,7 @@ const FAQ_ITEMS = [
   {
     question: "Will the scan cost money?",
     answer:
-      `The default scan assesses ${DEFAULT_SERVICES.length} AWS services using ${DEFAULT_ZERO_COST_IAM_ACTIONS.length} control-plane read APIs that carry $0 AWS API request charges. Optional S3 checks are off by default because AWS S3 bills LIST ($0.005/1,000) and GET ($0.0004/1,000) requests outside an account's 12-month S3 Free Tier; if you opt in with --include-s3-checks, the CLI displays pricing and asks for explicit confirmation first.`,
+      `The default scan assesses ${DEFAULT_SERVICES.length} AWS services using ${DEFAULT_ZERO_COST_IAM_ACTIONS.length} read-only control-plane APIs that are not expected to add request charges for typical accounts. Optional S3 checks are off by default because AWS S3 bills LIST ($0.005/1,000) and GET ($0.0004/1,000) requests outside an account's 12-month S3 Free Tier; actual AWS costs depend on your account usage, AWS pricing, and applicable free allowances (see docs/COST_TRANSPARENCY.md). If you opt in with --include-s3-checks, the CLI displays pricing and asks for explicit confirmation first.`,
   },
   {
     question: "Does the website receive my report?",
@@ -1589,7 +1589,7 @@ export default function SetupScreen({
                   <div className="ob-rule-y">
                     <InlineDisclosure
                       title="Optional S3 checks & region options"
-                      subtitle="S3 is off by default ($0 AWS API fees); you do not need it for your first assessment"
+                      subtitle="S3 is off by default (optional checks can incur S3 request charges); you do not need it for your first assessment"
                       isOpen={Boolean(openPanels["s3-optional"])}
                       onToggle={() => togglePanel("s3-optional")}
                     >
@@ -1920,7 +1920,7 @@ export default function SetupScreen({
               <dd className="ob-display text-2xl font-semibold text-[var(--ob-ink)] mt-0.5">
                 {DEFAULT_ZERO_COST_IAM_ACTIONS.length}{" "}
                 <span className="ob-mono text-xs font-normal text-[var(--ob-ink-subtle)]">
-                  (+$0 fees)
+                  (S3 off)
                 </span>
               </dd>
             </div>
@@ -1932,11 +1932,14 @@ export default function SetupScreen({
               <div className="space-y-1.5">
                 <h3 className="text-base font-semibold text-[var(--ob-secondary)]">
                   Default assessment ({DEFAULT_SERVICES.length} services ·{" "}
-                  {DEFAULT_ZERO_COST_IAM_ACTIONS.length} free read-only APIs)
+                  {DEFAULT_ZERO_COST_IAM_ACTIONS.length} default read-only APIs)
                 </h3>
                 <p className="text-sm sm:text-[15px] text-[var(--ob-ink-muted)] leading-relaxed">
                   {DEFAULT_SERVICES.join(", ")}. Covers common exposure, encryption, logging, IAM
-                  hygiene, and unused-resource checks without incurring AWS API request fees.
+                  hygiene, and unused-resource checks using read-only control-plane APIs not
+                  expected to add request charges for typical accounts (actual cost depends on
+                  account usage, AWS pricing, and free allowances; see{" "}
+                  <code className="ob-code-inline">docs/COST_TRANSPARENCY.md</code>).
                 </p>
               </div>
               <div className="space-y-1.5">

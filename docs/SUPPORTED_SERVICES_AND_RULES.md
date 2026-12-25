@@ -18,16 +18,18 @@ AWS Clarity v1 intentionally focuses on **10 core AWS services**, **17 resource 
 
 | # | Service | Default / Optional | Resource Types | Rules |
 | --- | --- | --- | --- | --- |
-| 1 | **EC2** | Default (Free APIs) | EC2 Instances, Elastic IPs, Security Groups | `SG-001`–`SG-004`, `EC2-001` (`INFO`), `EC2-002`, `EIP-001` |
-| 2 | **VPC** | Default (Free APIs) | VPCs, Internet Gateways, NAT Gateways | `VPC-001` (empty default VPCs pass; marks `CHECK_FAILED` if EC2/RDS discovery fails), `IGW-001`, `NAT-001`, `NAT-002` (`INFO`) |
+| 1 | **EC2** | Default (Control-plane read APIs*) | EC2 Instances, Elastic IPs, Security Groups | `SG-001`–`SG-004`, `EC2-001` (`INFO`), `EC2-002`, `EIP-001` |
+| 2 | **VPC** | Default (Control-plane read APIs*) | VPCs, Internet Gateways, NAT Gateways | `VPC-001` (empty default VPCs pass; marks `CHECK_FAILED` if EC2/RDS discovery fails), `IGW-001`, `NAT-001`, `NAT-002` (`INFO`) |
 | 3 | **S3** | **Optional (`--include-s3-checks`)** | S3 Buckets | `S3-002`, `S3-003`, `S3-004` (`INFO`), `S3-005` (`S3-001` removed to avoid `ListObjectsV2` charges) |
-| 4 | **IAM** | Default (Free APIs) | IAM Roles, IAM Users | `IAM-001`–`IAM-011` (context-aware: excludes read-only `Describe/List/Get` & service-linked roles; checks restrictive conditions) |
-| 5 | **Lambda** | Default (Free APIs) | Lambda Functions | `LAM-001` (`INFO`, >90d unmodified), `LAM-002` (deprecated runtime) |
-| 6 | **RDS** | Default (Free APIs) | RDS DB Instances | `RDS-001`–`RDS-004` (public access, encryption, deletion protection, automated backups) |
-| 7 | **DynamoDB** | Default (Free APIs) | DynamoDB Tables | `DDB-001` (AWS-owned default encryption passes), `DDB-002` (`INFO`, empty provisioned table) |
-| 8 | **EBS** | Default (Free APIs) | EBS Volumes, EBS Snapshots | `EBS-001`, `EBS-002`, `SNAP-001` (`INFO`, snapshot without original volume) |
-| 9 | **CloudWatch** | Default (Free APIs) | CloudWatch Metric Alarms, CloudWatch Log Groups | `CW-001`, `CW-002` (`INFO`, `INSUFFICIENT_DATA`), `CW-003` (Never Expire). **Metric alarms:** assessed; **composite alarms:** not assessed; **log alarms:** not assessed. |
-| 10 | **CloudTrail** | Default (Free APIs) | CloudTrail Trails | `CT-001`–`CT-003` + `CT-000` missing-trail advisory (all-regions scans only; verify Organization trails / CloudTrail Lake separately) |
+| 4 | **IAM** | Default (Control-plane read APIs*) | IAM Roles, IAM Users | `IAM-001`–`IAM-011` (context-aware: excludes read-only `Describe/List/Get` & service-linked roles; checks restrictive conditions) |
+| 5 | **Lambda** | Default (Control-plane read APIs*) | Lambda Functions | `LAM-001` (`INFO`, >90d unmodified), `LAM-002` (deprecated runtime) |
+| 6 | **RDS** | Default (Control-plane read APIs*) | RDS DB Instances | `RDS-001`–`RDS-004` (public access, encryption, deletion protection, automated backups) |
+| 7 | **DynamoDB** | Default (Control-plane read APIs*) | DynamoDB Tables | `DDB-001` (AWS-owned default encryption passes), `DDB-002` (`INFO`, empty provisioned table) |
+| 8 | **EBS** | Default (Control-plane read APIs*) | EBS Volumes, EBS Snapshots | `EBS-001`, `EBS-002`, `SNAP-001` (`INFO`, snapshot without original volume) |
+| 9 | **CloudWatch** | Default (Control-plane read APIs*) | CloudWatch Metric Alarms, CloudWatch Log Groups | `CW-001`, `CW-002` (`INFO`, `INSUFFICIENT_DATA`), `CW-003` (Never Expire). **Metric alarms:** assessed; **composite alarms:** not assessed; **log alarms:** not assessed. |
+| 10 | **CloudTrail** | Default (Control-plane read APIs*) | CloudTrail Trails | `CT-001`–`CT-003` + `CT-000` missing-trail advisory (all-regions scans only; verify Organization trails / CloudTrail Lake separately) |
+
+*\*Default scans use read-only control-plane APIs that are not expected to add request charges for typical accounts; actual AWS costs depend on account usage, AWS pricing, and applicable free allowances (see [docs/COST_TRANSPARENCY.md](./COST_TRANSPARENCY.md)).*
 
 ## Health Score Formula
 
@@ -55,7 +57,7 @@ Score = max(0, 100 - [10 * Critical + 4 * Warnings + 1 * Unused])
 - **CloudTrail Organizations & CloudTrail Lake:** CloudTrail checks inspect trails returned by `cloudtrail:DescribeTrails(includeShadowTrails=False)` and `cloudtrail:GetTrailStatus`. They do **not** detect AWS Organizations management-account trails covering a member account or CloudTrail Lake Event Data Stores—verify those separately before acting on `CT-000`.
 - **Regional timeout limits:** Local scans enforce a 90-second default time budget. If a large account or slow/unreachable region exceeds the timeout, coverage is marked `INCOMPLETE` and the health score is withheld; scope scans with `--regions us-east-1,eu-west-1` as needed.
 - **Heuristic `INFO` findings:** `EC2-001`, `NAT-002`, `S3-004`, `LAM-001`, `DDB-002`, `SNAP-001`, and `CW-002` are non-penalizing (`0` score impact) review notes for configurations that are frequently legitimate.
-- **Optional S3 request charges:** Default scans skip S3 (`SKIPPED_OPTIONAL`) to stay at `$0` AWS API fees. Opting in with `--include-s3-checks` calls `s3:ListAllMyBuckets` plus 5 `GetBucket*` APIs per bucket, which may incur small AWS S3 LIST/GET request charges outside the 12-month S3 Free Tier.
+- **Optional S3 request charges:** Default scans skip S3 (`SKIPPED_OPTIONAL`) to avoid optional S3 request charges; actual AWS API costs depend on account usage, AWS pricing, and applicable free allowances (see [docs/COST_TRANSPARENCY.md](./COST_TRANSPARENCY.md)). Opting in with `--include-s3-checks` calls `s3:ListAllMyBuckets` plus 5 `GetBucket*` APIs per bucket, which may incur small AWS S3 LIST/GET request charges outside the 12-month S3 Free Tier.
 - **No AWS cost estimation or automatic remediation:** Does not call AWS Cost Explorer or modify AWS resources. All remediation is manual.
 - **What the health score does not mean:** The numeric score summarizes only AWS Clarity's supported v1 rules and available evidence—it is never a security certification, compliance audit, or guarantee that an AWS account is secure.
 

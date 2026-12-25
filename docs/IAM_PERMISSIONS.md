@@ -9,22 +9,22 @@ AWS Clarity uses **29 read-only IAM actions by default** (9 default control-plan
 
 | Service | Actions | Purpose | Customer-Side API Cost |
 | --- | --- | --- | --- |
-| **STS / EC2 (Discovery)** | `sts:GetCallerIdentity`, `ec2:DescribeRegions` | Verify active AWS account locally & list enabled regions | Free control-plane APIs |
-| **EC2** | `ec2:DescribeInstances`, `ec2:DescribeAddresses`, `ec2:DescribeSecurityGroups` | Inspect instance state, IMDSv2, Elastic IPs, and firewall ingress rules | Free control-plane APIs |
-| **VPC** | `ec2:DescribeVpcs`, `ec2:DescribeInternetGateways`, `ec2:DescribeNatGateways` | Inspect default VPC exposure, unattached IGWs, and NAT Gateways | Free control-plane APIs |
-| **EBS** | `ec2:DescribeVolumes`, `ec2:DescribeSnapshots` | Inspect volume encryption, unattached volumes, and self-owned snapshots | Free control-plane APIs |
-| **IAM** | `iam:ListRoles`, `iam:ListRolePolicies`, `iam:GetRolePolicy`, `iam:ListAttachedRolePolicies`, `iam:ListUsers`, `iam:GetLoginProfile`, `iam:ListMFADevices`, `iam:ListAccessKeys`, `iam:ListAttachedUserPolicies`, `iam:ListUserPolicies`, `iam:GetUserPolicy` | Inspect role/user policies, trusts, console login-profile presence (`GetLoginProfile` returns existence metadata only; never reads passwords), MFA status, and access key age (`AccessKeyId` values are read solely to identify keys >90 days old and are masked in reports; never reads secret access keys, session tokens, or IAM passwords) | Free (AWS IAM has no API request charge) |
-| **Lambda** | `lambda:ListFunctions` | Inspect runtimes and `LastModified` dates (never downloads code) | Free control-plane API |
-| **RDS** | `rds:DescribeDBInstances` | Inspect public access, encryption, deletion protection, and backup retention | Free control-plane API |
-| **DynamoDB** | `dynamodb:ListTables`, `dynamodb:DescribeTable` | Inspect encryption and empty provisioned tables (never reads items) | Free control-plane APIs |
+| **STS / EC2 (Discovery)** | `sts:GetCallerIdentity`, `ec2:DescribeRegions` | Verify active AWS account locally & list enabled regions | Control-plane read APIs (no added charge expected for typical accounts) |
+| **EC2** | `ec2:DescribeInstances`, `ec2:DescribeAddresses`, `ec2:DescribeSecurityGroups` | Inspect instance state, IMDSv2, Elastic IPs, and firewall ingress rules | Control-plane read APIs (no added charge expected for typical accounts) |
+| **VPC** | `ec2:DescribeVpcs`, `ec2:DescribeInternetGateways`, `ec2:DescribeNatGateways` | Inspect default VPC exposure, unattached IGWs, and NAT Gateways | Control-plane read APIs (no added charge expected for typical accounts) |
+| **EBS** | `ec2:DescribeVolumes`, `ec2:DescribeSnapshots` | Inspect volume encryption, unattached volumes, and self-owned snapshots | Control-plane read APIs (no added charge expected for typical accounts) |
+| **IAM** | `iam:ListRoles`, `iam:ListRolePolicies`, `iam:GetRolePolicy`, `iam:ListAttachedRolePolicies`, `iam:ListUsers`, `iam:GetLoginProfile`, `iam:ListMFADevices`, `iam:ListAccessKeys`, `iam:ListAttachedUserPolicies`, `iam:ListUserPolicies`, `iam:GetUserPolicy` | Inspect role/user policies, trusts, console login-profile presence (`GetLoginProfile` returns existence metadata only; never reads passwords), MFA status, and access key age (`AccessKeyId` values are read solely to identify keys >90 days old and are masked in reports; never reads secret access keys, session tokens, or IAM passwords) | Standard AWS IAM read APIs (no added charge expected under published IAM pricing) |
+| **Lambda** | `lambda:ListFunctions` | Inspect runtimes and `LastModified` dates (never downloads code) | Control-plane read API (no added charge expected for typical accounts) |
+| **RDS** | `rds:DescribeDBInstances` | Inspect public access, encryption, deletion protection, and backup retention | Control-plane read API (no added charge expected for typical accounts) |
+| **DynamoDB** | `dynamodb:ListTables`, `dynamodb:DescribeTable` | Inspect encryption and empty provisioned tables (never reads items) | Control-plane read APIs (no added charge expected for typical accounts) |
 | **CloudWatch** | `cloudwatch:DescribeAlarms`, `logs:DescribeLogGroups` | Inspect alarm state/actions and Log Group retention (never calls `GetMetricData` or reads logs) | Control-plane APIs (see [Cost Transparency](./COST_TRANSPARENCY.md) for CloudWatch 1M/mo Always-Free request pool footnote) |
-| **CloudTrail** | `cloudtrail:DescribeTrails`, `cloudtrail:GetTrailStatus` | Inspect multi-region coverage, log validation, and active logging | Free control-plane APIs |
+| **CloudTrail** | `cloudtrail:DescribeTrails`, `cloudtrail:GetTrailStatus` | Inspect multi-region coverage, log validation, and active logging | Control-plane read APIs (no added charge expected for typical accounts) |
 | **S3 (Optional Opt-In)** | `s3:ListAllMyBuckets`, `s3:GetBucketLocation`, `s3:GetBucketPolicyStatus`, `s3:GetBucketAcl`, `s3:GetEncryptionConfiguration`, `s3:GetBucketPublicAccessBlock` | Inspect bucket public policy, ACL, Block Public Access, and encryption config (**no `s3:ListBucket` or `s3:GetObject`**) | **Optional (`--include-s3-checks`):** S3 LIST (\$0.005/1,000) & GET (\$0.0004/1,000) outside 12-month S3 Free Tier |
 
 ## Generating the Exact Policy JSON via CLI
 
 ```bash
-# 29 zero-request-charge actions (default scan — matches `scan` and `doctor` defaults)
+# 29 default read-only actions (optional S3 off — matches `scan` and `doctor` defaults)
 aws-clarity policy --output aws-clarity-policy-default.json
 
 # 35 actions (including 6 optional S3 metadata checks)

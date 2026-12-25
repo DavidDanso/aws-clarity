@@ -22,7 +22,7 @@ All credential resolution uses the standard AWS SDK (`boto3`) provider chain on 
 
 Every AWS API call in the local CLI passes through **`backend/api_guard.py`** (`ALLOWED_AWS_OPERATIONS` + `GuardedClient`). The IAM policy returned by `aws-clarity policy` is derived directly from `api_guard.get_allowed_iam_actions()` so runtime calls and documented permissions cannot drift.
 
-- **Default zero-request-charge scope (9 services, 29 actions):**
+- **Default read-only scope (9 services, 29 actions; optional S3 disabled — see [Cost Transparency](./COST_TRANSPARENCY.md)):**
   - **STS / Account (`backend/local_engine.py`):** `sts:GetCallerIdentity` *(plus `sts:AssumeRole` isolated strictly to `create_local_session()` when `--role-arn` is explicitly passed)*
   - **EC2 (`backend/lambda_handler.py`, `backend/scanner/ec2.py`, `elastic_ip.py`, `security_group.py`):** `ec2:DescribeRegions`, `ec2:DescribeInstances`, `ec2:DescribeAddresses`, `ec2:DescribeSecurityGroups`
   - **VPC (`backend/scanner/vpcs.py`, `internet_gateways.py`, `nat_gateways.py`):** `ec2:DescribeVpcs`, `ec2:DescribeInternetGateways`, `ec2:DescribeNatGateways`
