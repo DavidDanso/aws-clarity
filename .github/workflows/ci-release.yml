@@ -12,42 +12,140 @@ permissions:
   contents: read
 
 jobs:
-  scanner-matrix:
-    name: Scanner (${{ matrix.os }} / Python ${{ matrix.python-version }})
-    runs-on: ${{ matrix.os }}
+  build-and-audit:
+    name: Build & Audit Scanner Artifacts
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            pyproject.toml
+      - name: Install build & audit tooling
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install build pip-audit
+      - name: Audit Python dependencies
+        run: pip-audit -r backend/requirements.txt
+      - name: Build release wheel, sdist, standalone tarball & SHA256SUMS.txt
+        shell: bash
+        run: |
+          bash scripts/build-release-artifacts.sh
+          (cd dist-release && sha256sum -c SHA256SUMS.txt)
+      - name: Upload verified scanner artifacts for cross-platform smoke tests & release
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: scanner-release-artifacts
+          path: dist-release/
+          retention-days: 1
+          if-no-files-found: error
+
+  scanner-ubuntu:
+    name: Scanner (ubuntu-latest / Python ${{ matrix.python-version }})
+    needs: [build-and-audit]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
         python-version: ["3.10", "3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Install build & test dependencies
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r backend/requirements.txt build pip-audit
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            pyproject.toml
+      - name: Install runtime test dependencies
+        run: python -m pip install -r backend/requirements.txt
       - name: Run Python unit & hardening tests (non-interactive stdin)
         shell: bash
         run: python -m unittest discover -s backend -p "test_*.py" -v < /dev/null
-      - name: Audit Python dependencies
-        run: pip-audit -r backend/requirements.txt
-      - name: Build wheel & sdist and verify clean isolated installation
+      - name: Download pre-built scanner artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: scanner-release-artifacts
+          path: dist-release
+      - name: Verify checksums & clean isolated wheel installation
         shell: bash
         run: |
-          python -m build --outdir dist-ci .
+          (cd dist-release && sha256sum -c SHA256SUMS.txt)
           python -m venv clean-venv
-          if [ -f "clean-venv/bin/pip" ]; then
-            CLEAN_PIP="clean-venv/bin/pip"
-            CLEAN_CLI="clean-venv/bin/aws-clarity"
-          else
-            CLEAN_PIP="clean-venv/Scripts/pip.exe"
-            CLEAN_CLI="clean-venv/Scripts/aws-clarity.exe"
-          fi
-          "$CLEAN_PIP" install dist-ci/*.whl
-          CLI_ABS="$(pwd)/$CLEAN_CLI"
+          clean-venv/bin/pip install dist-release/*.whl
+          CLI_ABS="$(pwd)/clean-venv/bin/aws-clarity"
+          TMP_DIR="${RUNNER_TEMP:-/tmp}"
+          (
+            cd "$TMP_DIR"
+            "$CLI_ABS" version
+            "$CLI_ABS" policy --zero-cost-only > /dev/null
+            "$CLI_ABS" scan --help | grep -q -- "--allow-root"
+            "$CLI_ABS" scan --help | grep -q -- "--yes"
+          )
+
+  scanner-windows:
+    name: Scanner (windows-latest / Python ${{ matrix.python-version }})
+    needs: [build-and-audit]
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            pyproject.toml
+      - name: Install runtime test dependencies
+        run: python -m pip install -r backend/requirements.txt
+      - name: Run Python unit & hardening tests (non-interactive stdin)
+        shell: bash
+        run: python -m unittest discover -s backend -p "test_*.py" -v < /dev/null
+      - name: Download pre-built scanner artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: scanner-release-artifacts
+          path: dist-release
+      - name: Verify checksums & clean isolated wheel installation
+        shell: bash
+        run: |
+          python - <<'PY'
+          import hashlib, pathlib, sys
+          base = pathlib.Path("dist-release")
+          lines = [
+              line.strip()
+              for line in (base / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines()
+              if line.strip()
+          ]
+          assert lines, "SHA256SUMS.txt is empty"
+          for line in lines:
+              expected, filename = line.split(None, 1)
+              target = base / filename.lstrip("*")
+              actual = hashlib.sha256(target.read_bytes()).hexdigest()
+              if actual != expected:
+                  print(f"Checksum mismatch for {filename}: expected {expected}, got {actual}", file=sys.stderr)
+                  sys.exit(1)
+              print(f"{filename}: OK")
+          PY
+          python -m venv clean-venv
+          clean-venv/Scripts/pip.exe install dist-release/*.whl
+          CLI_ABS="$(pwd)/clean-venv/Scripts/aws-clarity.exe"
           TMP_DIR="${RUNNER_TEMP:-/tmp}"
           (
             cd "$TMP_DIR"
@@ -60,6 +158,9 @@ jobs:
   frontend-verify:
     name: Frontend Lint, Build, CSP & Security Suites
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
@@ -82,8 +183,9 @@ jobs:
   publish-release:
     name: Publish Scanner Release Artifacts & Provenance
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [scanner-matrix, frontend-verify]
+    needs: [build-and-audit, scanner-ubuntu, scanner-windows, frontend-verify]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
       id-token: write
@@ -93,17 +195,47 @@ jobs:
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         with:
           python-version: "3.12"
-      - name: Verify release tag matches pyproject.toml version
+      - name: Verify release tag matches pyproject.toml and no release exists yet
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           PKG_VER="$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
           if [ "${GITHUB_REF_NAME}" != "v${PKG_VER}" ]; then
             echo "ERROR: Git tag ${GITHUB_REF_NAME} does not match pyproject.toml version v${PKG_VER}" >&2
             exit 1
           fi
-      - name: Build release wheel, sdist, tarball & SHA256SUMS.txt
+          if gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            echo "ERROR: GitHub Release ${GITHUB_REF_NAME} already exists; refusing to overwrite or duplicate." >&2
+            exit 1
+          fi
+          echo "PKG_VER=${PKG_VER}" >> "${GITHUB_ENV}"
+      - name: Download & verify single-build release artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: scanner-release-artifacts
+          path: dist-release
+      - name: Confirm exact expected release files & SHA-256 checksums
+        shell: bash
         run: |
-          python -m pip install --upgrade pip build
-          bash scripts/build-release-artifacts.sh
+          EXPECTED_FILES=(
+            "aws_clarity-${PKG_VER}-py3-none-any.whl"
+            "aws_clarity-${PKG_VER}.tar.gz"
+            "aws-clarity-local-${PKG_VER}.tar.gz"
+            "SHA256SUMS.txt"
+          )
+          for f in "${EXPECTED_FILES[@]}"; do
+            if [ ! -f "dist-release/${f}" ]; then
+              echo "ERROR: Expected release artifact missing: dist-release/${f}" >&2
+              exit 1
+            fi
+          done
+          ACTUAL_COUNT="$(find dist-release -maxdepth 1 -type f | wc -l | tr -d ' ')"
+          if [ "${ACTUAL_COUNT}" != "4" ]; then
+            echo "ERROR: Expected exactly 4 release files, found ${ACTUAL_COUNT}" >&2
+            ls -la dist-release
+            exit 1
+          fi
           (cd dist-release && sha256sum -c SHA256SUMS.txt)
       - name: Generate GitHub Actions build provenance attestation
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
@@ -112,10 +244,37 @@ jobs:
             dist-release/*.whl
             dist-release/*.tar.gz
             dist-release/SHA256SUMS.txt
+      - name: Verify generated build provenance before publishing release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for f in dist-release/*.whl dist-release/*.tar.gz dist-release/SHA256SUMS.txt; do
+            ok=0
+            for attempt in 1 2 3; do
+              if gh attestation verify "$f" \
+                --repo "${GITHUB_REPOSITORY}" \
+                --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/ci-release.yml" \
+                --source-ref "${GITHUB_REF}" \
+                --source-digest "${GITHUB_SHA}" \
+                --deny-self-hosted-runners; then
+                ok=1
+                break
+              fi
+              echo "Attestation verification attempt ${attempt} for ${f} did not succeed yet; retrying in 3s..."
+              sleep 3
+            done
+            if [ "${ok}" != "1" ]; then
+              echo "ERROR: Failed to verify provenance attestation for ${f}; aborting release." >&2
+              exit 1
+            fi
+          done
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" dist-release/*.whl dist-release/*.tar.gz dist-release/SHA256SUMS.txt \
+          gh release create "${GITHUB_REF_NAME}" \
+            dist-release/*.whl dist-release/*.tar.gz dist-release/SHA256SUMS.txt \
+            --verify-tag \
             --title "AWS Clarity ${GITHUB_REF_NAME} (Local-First Public Release)" \
-            --notes "Privacy-first local AWS scanner, SHA-256 checksums, and GitHub build provenance attestation. Verify downloads with \`shasum -a 256 -c SHA256SUMS.txt --ignore-missing\` and \`gh attestation verify <file> --repo DavidDanso/aws-clarity\`. Note: v1.1.6 adds read-only \`iam:GetLoginProfile\` (29 default actions); existing users should add it to their read-only IAM policy (if omitted, IAM-009 degrades safely to INCOMPLETE rather than HEALTHY)."
+            --notes "Privacy-first local AWS scanner, SHA-256 checksums, and GitHub SLSA build provenance attestation. Verify downloads with \`shasum -a 256 -c SHA256SUMS.txt\` (or \`sha256sum -c SHA256SUMS.txt\`) and \`gh attestation verify <file> --repo ${GITHUB_REPOSITORY} --signer-workflow ${GITHUB_REPOSITORY}/.github/workflows/ci-release.yml --source-ref refs/tags/${GITHUB_REF_NAME} --source-digest ${GITHUB_SHA} --deny-self-hosted-runners\`. See \`CHANGELOG.md\` for full release details."
