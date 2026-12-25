@@ -1,0 +1,487 @@
+name: Recover Official v1.1.7 GitHub Release (Tag-Pinned)
+
+# Dedicated manual-dispatch recovery workflow for the existing annotated tag
+# `v1.1.7` (commit 9281b6a1e23744c0c239e8a1e64e8fe7d83f326b), whose original
+# tag-push release workflow (run 51843859159) failed before publishing solely
+# due to GitHub Actions macOS ARM64 runner queue allocation timeouts.
+#
+# Strict guarantees:
+#   1. Dispatched ONLY from `refs/heads/main`, restricted ONLY to `v1.1.7`.
+#   2. Never builds or packages `main`: every test and build job checks out
+#      `refs/tags/v1.1.7` and verifies `git rev-parse HEAD` equals
+#      `9281b6a1e23744c0c239e8a1e64e8fe7d83f326b` and annotated tag type `tag`.
+#   3. Refuses to run if a `v1.1.7` GitHub Release already exists.
+#   4. Defaults to `mode=dry-run` (runs all tests, builds artifacts, verifies
+#      SHA-256 checksums, publishes nothing).
+#   5. In `mode=publish`, generates GitHub SLSA v1 provenance and verifies all
+#      4 attestations BEFORE calling `gh release create --verify-tag`.
+#   6. Contains NO PyPI publication path and NO CloudFront/AWS deployment path.
+#
+# Provenance note (GitHub Actions OIDC architecture):
+#   Because GitHub's OIDC issuer populates `claims.ref` and `claims.sha` from
+#   the workflow trigger commit (`refs/heads/main` @ GITHUB_SHA) rather than
+#   from `actions/checkout`'s `ref` input, the SLSA v1 attestation certificate
+#   binds the artifacts cryptographically to this exact reviewed workflow at
+#   `refs/heads/main` (`GITHUB_SHA`), which in turn hard-codes and enforces
+#   checkout and build of annotated tag `v1.1.7`
+#   (`9281b6a1e23744c0c239e8a1e64e8fe7d83f326b`).
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Existing immutable annotated tag to recover (restricted to v1.1.7)"
+        required: true
+        type: choice
+        options:
+          - v1.1.7
+        default: v1.1.7
+      mode:
+        description: "dry-run (build & verify without publishing) or publish (attest & create GitHub Release)"
+        required: true
+        type: choice
+        options:
+          - dry-run
+          - publish
+        default: dry-run
+
+permissions:
+  contents: read
+
+env:
+  EXPECTED_TAG: "v1.1.7"
+  EXPECTED_COMMIT: "9281b6a1e23744c0c239e8a1e64e8fe7d83f326b"
+  EXPECTED_VERSION: "1.1.7"
+
+jobs:
+  verify-tag-and-build:
+    name: Verify Tag v1.1.7 & Build Tagged Artifacts
+    if: ${{ github.ref == 'refs/heads/main' && inputs.release_tag == 'v1.1.7' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Enforce execution from main branch and exact tag input
+        shell: bash
+        run: |
+          if [ "${GITHUB_REF}" != "refs/heads/main" ]; then
+            echo "ERROR: Recovery workflow must be dispatched from refs/heads/main (got ${GITHUB_REF})." >&2
+            exit 1
+          fi
+          if [ "${{ inputs.release_tag }}" != "${EXPECTED_TAG}" ]; then
+            echo "ERROR: Recovery workflow is restricted to ${EXPECTED_TAG} (got ${{ inputs.release_tag }})." >&2
+            exit 1
+          fi
+
+      - name: Checkout exact immutable tag v1.1.7 (never current main)
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: refs/tags/v1.1.7
+          fetch-depth: 1
+
+      - name: Verify annotated tag, exact commit SHA, pyproject version & absence of existing release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch --no-tags --force origin "+refs/tags/${EXPECTED_TAG}:refs/tags/${EXPECTED_TAG}"
+          TAG_TYPE="$(git cat-file -t "refs/tags/${EXPECTED_TAG}")"
+          if [ "${TAG_TYPE}" != "tag" ]; then
+            echo "ERROR: ${EXPECTED_TAG} must be an annotated tag (found Git object type '${TAG_TYPE}')." >&2
+            exit 1
+          fi
+          TAG_COMMIT="$(git rev-parse "refs/tags/${EXPECTED_TAG}^{commit}")"
+          HEAD_COMMIT="$(git rev-parse HEAD)"
+          if [ "${TAG_COMMIT}" != "${EXPECTED_COMMIT}" ] || [ "${HEAD_COMMIT}" != "${EXPECTED_COMMIT}" ]; then
+            echo "ERROR: Expected ${EXPECTED_COMMIT}, got tag=${TAG_COMMIT}, HEAD=${HEAD_COMMIT}." >&2
+            exit 1
+          fi
+          echo "Verified annotated tag ${EXPECTED_TAG} -> ${TAG_COMMIT} (checked-out HEAD matches)."
+
+          if gh release view "${EXPECTED_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            echo "ERROR: GitHub Release ${EXPECTED_TAG} already exists; refusing to proceed." >&2
+            exit 1
+          fi
+          echo "Confirmed no GitHub Release exists yet for ${EXPECTED_TAG}."
+
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            pyproject.toml
+
+      - name: Verify pyproject.toml package metadata equals aws-clarity 1.1.7
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os, sys, tomllib
+          data = tomllib.load(open("pyproject.toml", "rb"))["project"]
+          name = data["name"]
+          ver = data["version"]
+          expected = os.environ["EXPECTED_VERSION"]
+          if name != "aws-clarity" or ver != expected:
+              print(f"ERROR: Unexpected pyproject metadata: name={name!r}, version={ver!r} (expected 'aws-clarity', {expected!r})", file=sys.stderr)
+              sys.exit(1)
+          print(f"Verified pyproject.toml: {name} {ver}")
+          PY
+
+      - name: Audit Python dependencies of tagged source
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install build pip-audit
+          pip-audit -r backend/requirements.txt
+
+      - name: Build official wheel, sdist, standalone tarball & SHA256SUMS.txt from tagged source
+        shell: bash
+        run: |
+          bash scripts/build-release-artifacts.sh
+          (cd dist-release && sha256sum -c SHA256SUMS.txt)
+
+      - name: Upload verified tagged v1.1.7 artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: v1-1-7-recovery-artifacts
+          path: dist-release/
+          retention-days: 1
+          if-no-files-found: error
+
+  scanner-ubuntu-recovery:
+    name: Recovery Scanner (ubuntu-latest / Python ${{ matrix.python-version }})
+    needs: [verify-tag-and-build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: refs/tags/v1.1.7
+          fetch-depth: 1
+      - name: Confirm checked-out source is exact v1.1.7 commit
+        shell: bash
+        run: |
+          HEAD_COMMIT="$(git rev-parse HEAD)"
+          if [ "${HEAD_COMMIT}" != "${EXPECTED_COMMIT}" ]; then
+            echo "ERROR: Checked-out HEAD ${HEAD_COMMIT} does not match expected ${EXPECTED_COMMIT}." >&2
+            exit 1
+          fi
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            pyproject.toml
+      - name: Install runtime test dependencies
+        run: python -m pip install -r backend/requirements.txt
+      - name: Run Python unit & hardening tests on v1.1.7 tagged source
+        shell: bash
+        run: python -m unittest discover -s backend -p "test_*.py" -v < /dev/null
+      - name: Download tagged v1.1.7 artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: v1-1-7-recovery-artifacts
+          path: dist-release
+      - name: Verify checksums & clean isolated wheel installation
+        shell: bash
+        run: |
+          (cd dist-release && sha256sum -c SHA256SUMS.txt)
+          python -m venv clean-venv
+          clean-venv/bin/pip install dist-release/*.whl
+          CLI_ABS="$(pwd)/clean-venv/bin/aws-clarity"
+          TMP_DIR="${RUNNER_TEMP:-/tmp}"
+          (
+            cd "$TMP_DIR"
+            VER_OUT="$("$CLI_ABS" version)"
+            echo "Installed CLI version: ${VER_OUT}"
+            if [ "${VER_OUT}" != "aws-clarity 1.1.7 (local-first, read-only, zero telemetry)" ]; then
+              echo "ERROR: Unexpected CLI version output: ${VER_OUT}" >&2
+              exit 1
+            fi
+            "$CLI_ABS" policy --zero-cost-only > /dev/null
+            "$CLI_ABS" scan --help | grep -q -- "--allow-root"
+            "$CLI_ABS" scan --help | grep -q -- "--yes"
+          )
+
+  scanner-windows-recovery:
+    name: Recovery Scanner (windows-latest / Python ${{ matrix.python-version }})
+    needs: [verify-tag-and-build]
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: refs/tags/v1.1.7
+          fetch-depth: 1
+      - name: Confirm checked-out source is exact v1.1.7 commit
+        shell: bash
+        run: |
+          HEAD_COMMIT="$(git rev-parse HEAD)"
+          if [ "${HEAD_COMMIT}" != "${EXPECTED_COMMIT}" ]; then
+            echo "ERROR: Checked-out HEAD ${HEAD_COMMIT} does not match expected ${EXPECTED_COMMIT}." >&2
+            exit 1
+          fi
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            pyproject.toml
+      - name: Install runtime test dependencies
+        run: python -m pip install -r backend/requirements.txt
+      - name: Run Python unit & hardening tests on v1.1.7 tagged source
+        shell: bash
+        run: python -m unittest discover -s backend -p "test_*.py" -v < /dev/null
+      - name: Download tagged v1.1.7 artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: v1-1-7-recovery-artifacts
+          path: dist-release
+      - name: Verify checksums & clean isolated wheel installation
+        shell: bash
+        run: |
+          python - <<'PY'
+          import hashlib, pathlib, sys
+          base = pathlib.Path("dist-release")
+          lines = [
+              line.strip()
+              for line in (base / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines()
+              if line.strip()
+          ]
+          assert lines, "SHA256SUMS.txt is empty"
+          for line in lines:
+              expected, filename = line.split(None, 1)
+              target = base / filename.lstrip("*")
+              actual = hashlib.sha256(target.read_bytes()).hexdigest()
+              if actual != expected:
+                  print(f"Checksum mismatch for {filename}: expected {expected}, got {actual}", file=sys.stderr)
+                  sys.exit(1)
+              print(f"{filename}: OK")
+          PY
+          python -m venv clean-venv
+          clean-venv/Scripts/pip.exe install dist-release/*.whl
+          CLI_ABS="$(pwd)/clean-venv/Scripts/aws-clarity.exe"
+          TMP_DIR="${RUNNER_TEMP:-/tmp}"
+          (
+            cd "$TMP_DIR"
+            "$CLI_ABS" version
+            "$CLI_ABS" policy --zero-cost-only > /dev/null
+            "$CLI_ABS" scan --help | grep -q -- "--allow-root"
+            "$CLI_ABS" scan --help | grep -q -- "--yes"
+          )
+
+  frontend-verify-recovery:
+    name: Recovery Frontend Lint, Build, CSP & Security Suites
+    needs: [verify-tag-and-build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: refs/tags/v1.1.7
+          fetch-depth: 1
+      - name: Confirm checked-out source is exact v1.1.7 commit
+        shell: bash
+        run: |
+          HEAD_COMMIT="$(git rev-parse HEAD)"
+          if [ "${HEAD_COMMIT}" != "${EXPECTED_COMMIT}" ]; then
+            echo "ERROR: Checked-out HEAD ${HEAD_COMMIT} does not match expected ${EXPECTED_COMMIT}." >&2
+            exit 1
+          fi
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install, audit, lint, build & verify Phase 1-3 invariants on v1.1.7 tagged source
+        working-directory: frontend
+        run: |
+          npm ci
+          npm audit
+          npm run lint -- --max-warnings 0
+          npm run build
+          node scripts/verify-frontend-invariants.mjs
+          node scripts/verify-phase1-canary.mjs
+          node scripts/verify-phase2-correctness.mjs
+          node scripts/verify-phase3-security.mjs
+
+  dry-run-verify:
+    name: Dry-Run Artifact Verification (No Release Published)
+    needs:
+      - verify-tag-and-build
+      - scanner-ubuntu-recovery
+      - scanner-windows-recovery
+      - frontend-verify-recovery
+    if: ${{ inputs.mode == 'dry-run' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Download tagged v1.1.7 artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: v1-1-7-recovery-artifacts
+          path: dist-release
+      - name: Confirm exact 4 artifacts & checksums (dry-run only)
+        shell: bash
+        run: |
+          EXPECTED_FILES=(
+            "aws_clarity-${EXPECTED_VERSION}-py3-none-any.whl"
+            "aws_clarity-${EXPECTED_VERSION}.tar.gz"
+            "aws-clarity-local-${EXPECTED_VERSION}.tar.gz"
+            "SHA256SUMS.txt"
+          )
+          for f in "${EXPECTED_FILES[@]}"; do
+            if [ ! -f "dist-release/${f}" ]; then
+              echo "ERROR: Expected artifact missing: dist-release/${f}" >&2
+              exit 1
+            fi
+          done
+          ACTUAL_COUNT="$(find dist-release -maxdepth 1 -type f | wc -l | tr -d ' ')"
+          if [ "${ACTUAL_COUNT}" != "4" ]; then
+            echo "ERROR: Expected exactly 4 release files, found ${ACTUAL_COUNT}" >&2
+            exit 1
+          fi
+          (cd dist-release && sha256sum -c SHA256SUMS.txt)
+          echo "DRY-RUN PASSED: All required Linux, Windows & frontend checks passed against ${EXPECTED_TAG} (${EXPECTED_COMMIT}). No GitHub Release or attestation was created."
+
+  publish-recovered-release:
+    name: Attest & Publish Recovered v1.1.7 GitHub Release
+    needs:
+      - verify-tag-and-build
+      - scanner-ubuntu-recovery
+      - scanner-windows-recovery
+      - frontend-verify-recovery
+    if: ${{ inputs.mode == 'publish' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout exact immutable tag v1.1.7 to re-verify before publish
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: refs/tags/v1.1.7
+          fetch-depth: 1
+
+      - name: Re-verify annotated tag, exact commit SHA & no duplicate release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${GITHUB_REF}" != "refs/heads/main" ]; then
+            echo "ERROR: Publish job must run from refs/heads/main (got ${GITHUB_REF})." >&2
+            exit 1
+          fi
+          git fetch --no-tags --force origin "+refs/tags/${EXPECTED_TAG}:refs/tags/${EXPECTED_TAG}"
+          TAG_TYPE="$(git cat-file -t "refs/tags/${EXPECTED_TAG}")"
+          TAG_COMMIT="$(git rev-parse "refs/tags/${EXPECTED_TAG}^{commit}")"
+          HEAD_COMMIT="$(git rev-parse HEAD)"
+          if [ "${TAG_TYPE}" != "tag" ] || [ "${TAG_COMMIT}" != "${EXPECTED_COMMIT}" ] || [ "${HEAD_COMMIT}" != "${EXPECTED_COMMIT}" ]; then
+            echo "ERROR: Tag integrity check failed (type=${TAG_TYPE}, tag=${TAG_COMMIT}, HEAD=${HEAD_COMMIT})." >&2
+            exit 1
+          fi
+          if gh release view "${EXPECTED_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            echo "ERROR: GitHub Release ${EXPECTED_TAG} already exists; refusing to duplicate." >&2
+            exit 1
+          fi
+
+      - name: Download verified tagged v1.1.7 artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: v1-1-7-recovery-artifacts
+          path: dist-release
+
+      - name: Verify exact 4 release files & SHA-256 checksums
+        shell: bash
+        run: |
+          EXPECTED_FILES=(
+            "aws_clarity-${EXPECTED_VERSION}-py3-none-any.whl"
+            "aws_clarity-${EXPECTED_VERSION}.tar.gz"
+            "aws-clarity-local-${EXPECTED_VERSION}.tar.gz"
+            "SHA256SUMS.txt"
+          )
+          for f in "${EXPECTED_FILES[@]}"; do
+            if [ ! -f "dist-release/${f}" ]; then
+              echo "ERROR: Expected artifact missing: dist-release/${f}" >&2
+              exit 1
+            fi
+          done
+          ACTUAL_COUNT="$(find dist-release -maxdepth 1 -type f | wc -l | tr -d ' ')"
+          if [ "${ACTUAL_COUNT}" != "4" ]; then
+            echo "ERROR: Expected exactly 4 release files, found ${ACTUAL_COUNT}" >&2
+            exit 1
+          fi
+          (cd dist-release && sha256sum -c SHA256SUMS.txt)
+
+      - name: Generate GitHub Actions build provenance attestation
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-path: |
+            dist-release/*.whl
+            dist-release/*.tar.gz
+            dist-release/SHA256SUMS.txt
+
+      - name: Independently verify generated provenance attestations BEFORE publishing
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for f in dist-release/*.whl dist-release/*.tar.gz dist-release/SHA256SUMS.txt; do
+            ok=0
+            for attempt in 1 2 3; do
+              if gh attestation verify "$f" \
+                --repo "${GITHUB_REPOSITORY}" \
+                --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/recover-v1-1-7-release.yml" \
+                --source-ref "refs/heads/main" \
+                --source-digest "${GITHUB_SHA}" \
+                --deny-self-hosted-runners; then
+                ok=1
+                break
+              fi
+              echo "Attestation verification attempt ${attempt} for ${f} did not succeed yet; retrying in 3s..."
+              sleep 3
+            done
+            if [ "${ok}" != "1" ]; then
+              echo "ERROR: Provenance verification failed for ${f}; aborting release without publishing." >&2
+              exit 1
+            fi
+          done
+
+      - name: Publish official v1.1.7 GitHub Release against existing immutable tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat <<EOF > release-notes.md
+          AWS Clarity ${EXPECTED_TAG}: corrected cost wording on the website, CLI help/messages, and active documentation to align with \`docs/COST_TRANSPARENCY.md\` (no scanner logic, IAM permission, or infrastructure changes).
+
+          Built from immutable annotated tag \`${EXPECTED_TAG}\` (commit \`${EXPECTED_COMMIT}\`) via the reviewed tag-pinned recovery workflow \`.github/workflows/recover-v1-1-7-release.yml\` (workflow commit \`${GITHUB_SHA}\`).
+
+          Verify downloads:
+          1. Checksums: \`shasum -a 256 -c SHA256SUMS.txt --ignore-missing\` (or \`sha256sum -c --ignore-missing SHA256SUMS.txt\`)
+          2. GitHub SLSA Build Provenance: \`gh attestation verify <file> --repo ${GITHUB_REPOSITORY} --signer-workflow ${GITHUB_REPOSITORY}/.github/workflows/recover-v1-1-7-release.yml --source-ref refs/heads/main --source-digest ${GITHUB_SHA} --deny-self-hosted-runners\` (this cryptographically binds the artifacts to the reviewed recovery workflow commit \`${GITHUB_SHA}\`, which enforces checkout and build of exact tag commit \`${EXPECTED_COMMIT}\`).
+          EOF
+          gh release create "${EXPECTED_TAG}" \
+            dist-release/*.whl dist-release/*.tar.gz dist-release/SHA256SUMS.txt \
+            --verify-tag \
+            --title "AWS Clarity ${EXPECTED_TAG} (Local-First Public Release)" \
+            --notes-file release-notes.md

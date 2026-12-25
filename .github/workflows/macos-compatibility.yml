@@ -1,0 +1,60 @@
+name: macOS Compatibility (Independent)
+
+# Runs independent, visible macOS compatibility checks on the standard Intel
+# macOS runner (`macos-15-intel`) at the minimum and maximum supported Python
+# versions (3.10 and 3.13).
+#
+# Decoupled from `ci-release.yml`'s `publish-release` job so GitHub macOS
+# runner queue cancellations cannot block otherwise verified releases, while
+# genuine test failures remain visible failures (no `continue-on-error`).
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scanner-macos:
+    name: macOS Compatibility (macos-15-intel / Python ${{ matrix.python-version }})
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            pyproject.toml
+      - name: Install runtime test & build dependencies
+        run: python -m pip install -r backend/requirements.txt build
+      - name: Run Python unit & hardening tests (non-interactive stdin)
+        shell: bash
+        run: python -m unittest discover -s backend -p "test_*.py" -v < /dev/null
+      - name: Build wheel & verify clean isolated installation on macOS
+        shell: bash
+        run: |
+          python -m build --wheel --outdir dist-ci .
+          python -m venv clean-venv
+          clean-venv/bin/pip install dist-ci/*.whl
+          CLI_ABS="$(pwd)/clean-venv/bin/aws-clarity"
+          TMP_DIR="${RUNNER_TEMP:-/tmp}"
+          (
+            cd "$TMP_DIR"
+            "$CLI_ABS" version
+            "$CLI_ABS" policy --zero-cost-only > /dev/null
+            "$CLI_ABS" scan --help | grep -q -- "--allow-root"
+            "$CLI_ABS" scan --help | grep -q -- "--yes"
+          )
