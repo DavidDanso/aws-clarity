@@ -56,6 +56,7 @@ def _make_ct_session(regions, ct_by_region):
     generic = MagicMock()
     generic.get_paginator.side_effect = lambda _op: _pag([])
     generic.list_tables.return_value = {"TableNames": []}
+    generic.list_buckets.return_value = {"Buckets": []}
 
     ct_clients = {}
     for reg in regions:
@@ -355,6 +356,11 @@ class TestIssue2CloudTrailDetection(unittest.TestCase):
         self.assertEqual(rep_shadow["coverage"]["failures"], [])
         self.assertEqual(rep_shadow["permission_checks"]["CloudTrail"]["status"], "PASSED")
         self.assertEqual(rep_shadow["resources"]["cloudtrail_trails"][0]["status"], "HEALTHY")
+        ct_service_row = next(
+            s for s in rep_shadow["coverage"]["service_summary"] if s["service"] == "CloudTrail"
+        )
+        self.assertEqual(ct_service_row["status"], "COMPLETE")
+        self.assertIn("CloudTrail", rep_shadow["coverage"]["services_complete"])
         # Must call GetTrailStatus on selected region eu-west-1 with full ARN, NEVER on unselected us-east-1
         ct_clients["eu-west-1"].get_trail_status.assert_called_once_with(
             Name=MULTI_REGION_TRAIL_US_EAST_1["TrailARN"]
@@ -429,6 +435,43 @@ class TestIssue2CloudTrailDetection(unittest.TestCase):
         self.assertEqual(trail["status"], "INCOMPLETE", "Unverified shadow trail must never be marked HEALTHY")
         ct001 = next(c for c in trail["assessment"]["checks"] if c["rule_id"] == "CT-001")
         self.assertEqual(ct001["status"], "UNVERIFIED")
+        ct_service_row = next(s for s in rep["coverage"]["service_summary"] if s["service"] == "CloudTrail")
+        self.assertEqual(
+            ct_service_row["status"],
+            "INCOMPLETE",
+            "CloudTrail service_summary must be INCOMPLETE when a trail has an UNVERIFIED / INCOMPLETE assessment",
+        )
+        self.assertEqual(ct_service_row["failure_count"], 0)
+        self.assertNotIn("CloudTrail", rep["coverage"]["services_complete"])
+        ct_clients["us-east-1"].get_trail_status.assert_not_called()
+
+    def test_10e_lambda_handler_unverified_shadow_trail_marks_cloudtrail_service_incomplete(self):
+        """Lambda handler service_summary must also mark CloudTrail INCOMPLETE when CT-001 is UNVERIFIED."""
+        from unittest.mock import patch
+        import lambda_handler
+
+        not_found = ClientError(
+            {"Error": {"Code": "TrailNotFoundException", "Message": "Trail not found in eu-west-1"}},
+            "GetTrailStatus",
+        )
+        sess, ct_clients = _make_ct_session(
+            ["eu-west-1", "us-east-1"],
+            {
+                "eu-west-1": {"trails": [MULTI_REGION_TRAIL_US_EAST_1], "status_error": not_found},
+                "us-east-1": {"trails": [MULTI_REGION_TRAIL_US_EAST_1]},
+            },
+        )
+        with patch.object(lambda_handler, "assume_role", return_value=sess):
+            rep = lambda_handler.run_scan(
+                role_arn="arn:aws:iam::123456789012:role/TestRole",
+                regions=["eu-west-1"],
+            )
+        self.assertEqual(rep["status"], "INCOMPLETE")
+        self.assertEqual(rep["coverage"]["failures"], [])
+        ct_service_row = next(s for s in rep["coverage"]["service_summary"] if s["service"] == "CloudTrail")
+        self.assertEqual(ct_service_row["status"], "INCOMPLETE")
+        self.assertEqual(ct_service_row["failure_count"], 0)
+        self.assertNotIn("CloudTrail", rep["coverage"]["services_complete"])
         ct_clients["us-east-1"].get_trail_status.assert_not_called()
 
     def test_11_cloudtrail_iam_permission_scope_unchanged(self):

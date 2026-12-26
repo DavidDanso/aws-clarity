@@ -23,6 +23,7 @@ export default function CoverageModal({
   const regionalConnectivityFailures = summary.regionalConnectivityFailures || [];
   const timeBudgetFailures = summary.timeBudgetFailures || [];
   const nonConnectivityFailures = summary.nonConnectivityFailures || [];
+  const unverifiedChecks = summary.unverifiedChecks || [];
   const serviceRows = summary.serviceRows;
   const skippedOptionalChecks = summary.skippedOptionalChecks;
   const regionsScanned = summary.regionsScanned;
@@ -236,6 +237,40 @@ export default function CoverageModal({
             </div>
           )}
 
+          {/* Unverified Checks Outside Selected Scan Scope (distinct from permission/API failures) */}
+          {unverifiedChecks.length > 0 && (
+            <div>
+              <h4 className="text-[11px] font-semibold uppercase tracking-wider text-amber-300 mb-2">
+                Unverified Checks — Outside Selected Scan Scope ({unverifiedChecks.length})
+              </h4>
+              <div
+                tabIndex={0}
+                role="region"
+                aria-label="Unverified checks outside selected scan scope"
+                className="max-h-52 overflow-y-auto rounded-lg bg-amber-950/20 border border-amber-500/30 divide-y divide-amber-500/20"
+              >
+                {unverifiedChecks.map((u, idx) => (
+                  <div key={`${u.ruleId}-${u.resourceId}-${idx}`} className="p-2.5 space-y-1 text-[11px]">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="font-semibold text-amber-200 break-words">
+                        {u.service} · {u.ruleId} ({u.resourceName})
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="font-mono text-[10px] text-amber-300 bg-amber-950/60 px-1.5 py-0.5 rounded">
+                          UNVERIFIED · Not a Permission/API Error
+                        </span>
+                        <span className="font-mono text-[10px] text-slate-300 bg-slate-900/70 px-1.5 py-0.5 rounded">
+                          {u.region}
+                        </span>
+                      </div>
+                    </div>
+                    <p className="text-amber-200/85 break-words">{u.reason}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Intentionally Skipped Optional Checks (distinct from failures and healthy) */}
           {skippedOptionalChecks.length > 0 && (
             <div>
@@ -322,6 +357,11 @@ export default function CoverageModal({
                       {svc.metadata_issue && (
                         <p className="text-[10px] text-orange-300/90 mt-0.5 pl-5">
                           {svc.metadata_issue}
+                        </p>
+                      )}
+                      {svc.unverified_check_count > 0 && (
+                        <p className="text-[10px] text-amber-300/90 mt-0.5 pl-5">
+                          {svc.unverified_check_count} check{svc.unverified_check_count === 1 ? "" : "s"} unverified within selected scan scope
                         </p>
                       )}
                     </div>

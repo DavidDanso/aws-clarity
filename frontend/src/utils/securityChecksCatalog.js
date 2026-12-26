@@ -75,7 +75,7 @@ import { classifyCoverageFailure } from "./coverageSummary.js";
 
 /**
  * Evaluate the live scan status of a deterministic check against scanned resources.
- * Status values: VIOLATED | REVIEW | PASSED | CHECK_FAILED | SKIPPED_OPTIONAL | NOT_APPLICABLE
+ * Status values: VIOLATED | REVIEW | PASSED | UNVERIFIED | CHECK_FAILED | SKIPPED_OPTIONAL | NOT_APPLICABLE
  */
 export function evaluateCheckStatus(
   check,
@@ -89,6 +89,7 @@ export function evaluateCheckStatus(
       status: "SKIPPED_OPTIONAL",
       flaggedCount: 0,
       failedCount: 0,
+      unverifiedCount: 0,
       flaggedResources: [],
       label: "Skipped (Optional — opt-in)",
     };
@@ -151,6 +152,7 @@ export function evaluateCheckStatus(
         failureKind: isPureRegionalConnectivityFailure ? "REGIONAL_CONNECTIVITY" : "COLLECTION_ERROR",
         flaggedCount: 0,
         failedCount: 1,
+        unverifiedCount: 0,
         flaggedResources: [],
         label: buildIncompleteLabel(0, 0),
       };
@@ -159,6 +161,7 @@ export function evaluateCheckStatus(
       status: "NOT_APPLICABLE",
       flaggedCount: 0,
       failedCount: 0,
+      unverifiedCount: 0,
       flaggedResources: [],
       label: "No resources in account",
     };
@@ -167,6 +170,8 @@ export function evaluateCheckStatus(
   const flagged = [];
   const reviewOnly = [];
   let failedCount = 0;
+  let unverifiedCount = 0;
+  const unverifiedReasons = [];
 
   for (const r of applicableResources) {
     const issues = r.issues || [];
@@ -183,14 +188,23 @@ export function evaluateCheckStatus(
     const perRuleCheck = r.assessment?.checks?.find((c) => c.rule_id === check.id);
     if (perRuleCheck && perRuleCheck.status === "CHECK_FAILED") {
       failedCount++;
+    } else if (perRuleCheck && perRuleCheck.status === "UNVERIFIED") {
+      unverifiedCount++;
+      if (typeof perRuleCheck.reason === "string" && perRuleCheck.reason.trim()) {
+        unverifiedReasons.push(perRuleCheck.reason.trim());
+      }
     }
   }
+
+  const uniqueUnverifiedReasons = Array.from(new Set(unverifiedReasons));
 
   if (flagged.length > 0) {
     return {
       status: "VIOLATED",
       flaggedCount: flagged.length,
       failedCount,
+      unverifiedCount,
+      ...(uniqueUnverifiedReasons.length > 0 ? { unverifiedReasons: uniqueUnverifiedReasons } : {}),
       flaggedResources: flagged,
       label: `${flagged.length} resource${flagged.length > 1 ? "s" : ""} flagged`,
     };
@@ -201,13 +215,15 @@ export function evaluateCheckStatus(
       status: "REVIEW",
       flaggedCount: reviewOnly.length,
       failedCount,
+      unverifiedCount,
+      ...(uniqueUnverifiedReasons.length > 0 ? { unverifiedReasons: uniqueUnverifiedReasons } : {}),
       flaggedResources: reviewOnly,
       label: `${reviewOnly.length} for review`,
     };
   }
 
   if (failedCount > 0 || serviceCollectionFailed) {
-    const passedCount = applicableResources.length - failedCount;
+    const passedCount = applicableResources.length - failedCount - unverifiedCount;
     return {
       status: "CHECK_FAILED",
       failureKind:
@@ -218,8 +234,30 @@ export function evaluateCheckStatus(
           : "COLLECTION_ERROR",
       flaggedCount: 0,
       failedCount: failedCount || 1,
+      unverifiedCount,
+      ...(uniqueUnverifiedReasons.length > 0 ? { unverifiedReasons: uniqueUnverifiedReasons } : {}),
       flaggedResources: [],
-      label: buildIncompleteLabel(failedCount, passedCount),
+      label: buildIncompleteLabel(failedCount, Math.max(0, passedCount)),
+    };
+  }
+
+  if (unverifiedCount > 0) {
+    const verifiedCount = applicableResources.length - unverifiedCount;
+    const primaryReason =
+      uniqueUnverifiedReasons[0] ||
+      "Check could not be verified within the selected scan scope.";
+    return {
+      status: "UNVERIFIED",
+      flaggedCount: 0,
+      failedCount: 0,
+      unverifiedCount,
+      reason: primaryReason,
+      unverifiedReasons: uniqueUnverifiedReasons,
+      flaggedResources: [],
+      label:
+        verifiedCount > 0
+          ? `Unverified (${verifiedCount} verified, ${unverifiedCount} unverified in scope)`
+          : `Unverified (${unverifiedCount} not assessed in scope)`,
     };
   }
 
@@ -227,6 +265,7 @@ export function evaluateCheckStatus(
     status: "PASSED",
     flaggedCount: 0,
     failedCount: 0,
+    unverifiedCount: 0,
     flaggedResources: [],
     label: `Passed (${applicableResources.length} verified)`,
   };

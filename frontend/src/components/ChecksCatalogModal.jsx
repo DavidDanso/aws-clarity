@@ -14,6 +14,7 @@ export default function ChecksCatalogModal({ isOpen, onClose, evaluatedChecks = 
     violated: evaluatedChecks.filter((c) => c.eval.status === "VIOLATED").length,
     review: evaluatedChecks.filter((c) => c.eval.status === "REVIEW").length,
     passed: evaluatedChecks.filter((c) => c.eval.status === "PASSED").length,
+    unverified: evaluatedChecks.filter((c) => c.eval.status === "UNVERIFIED").length,
     failed: evaluatedChecks.filter((c) => c.eval.status === "CHECK_FAILED").length,
     skippedOptional: evaluatedChecks.filter((c) => c.eval.status === "SKIPPED_OPTIONAL").length,
     na: evaluatedChecks.filter((c) => c.eval.status === "NOT_APPLICABLE").length,
@@ -24,6 +25,7 @@ export default function ChecksCatalogModal({ isOpen, onClose, evaluatedChecks = 
     if (catalogFilter === "violated") list = list.filter((c) => c.eval.status === "VIOLATED");
     else if (catalogFilter === "review") list = list.filter((c) => c.eval.status === "REVIEW");
     else if (catalogFilter === "passed") list = list.filter((c) => c.eval.status === "PASSED");
+    else if (catalogFilter === "unverified") list = list.filter((c) => c.eval.status === "UNVERIFIED");
     else if (catalogFilter === "failed") list = list.filter((c) => c.eval.status === "CHECK_FAILED");
     else if (catalogFilter === "skippedOptional") list = list.filter((c) => c.eval.status === "SKIPPED_OPTIONAL");
     else if (catalogFilter === "na") list = list.filter((c) => c.eval.status === "NOT_APPLICABLE");
@@ -97,6 +99,9 @@ export default function ChecksCatalogModal({ isOpen, onClose, evaluatedChecks = 
                 ? [{ key: "review", label: "Review Info", count: checkCounts.review, activeClass: "text-slate-200 bg-slate-600/20 border-slate-500/30" }]
                 : []),
               { key: "passed", label: "Passed", count: checkCounts.passed, activeClass: "text-emerald-400 bg-emerald-500/10 border-emerald-500/20" },
+              ...(checkCounts.unverified > 0
+                ? [{ key: "unverified", label: "Unverified", count: checkCounts.unverified, activeClass: "text-amber-300 bg-amber-500/10 border-amber-500/20" }]
+                : []),
               ...(checkCounts.failed > 0
                 ? [{ key: "failed", label: "Not Fully Verified", count: checkCounts.failed, activeClass: "text-orange-300 bg-orange-500/10 border-orange-500/20" }]
                 : []),
@@ -137,6 +142,15 @@ export default function ChecksCatalogModal({ isOpen, onClose, evaluatedChecks = 
           aria-label="Security and cost rules list"
           className="p-4 sm:p-5 overflow-y-auto space-y-3 text-xs flex-1"
         >
+          {checkCounts.unverified > 0 && (
+            <div className="rounded-lg bg-amber-950/20 border border-amber-500/25 px-3 py-2 text-[11px] text-amber-200/90 leading-relaxed">
+              Checks marked <strong className="text-amber-200">Unverified</strong> could not be
+              assessed within the selected scan scope (for example, a shadow CloudTrail replica
+              whose HomeRegion was outside <code>--regions</code>). They are not marked Passed and
+              do not indicate a permission or API failure.
+            </div>
+          )}
+
           {checkCounts.failed > 0 && (
             <div className="rounded-lg bg-orange-950/20 border border-orange-500/25 px-3 py-2 text-[11px] text-orange-200/90 leading-relaxed">
               Checks marked <strong className="text-orange-200">Not Fully Verified</strong> could
@@ -153,6 +167,7 @@ export default function ChecksCatalogModal({ isOpen, onClose, evaluatedChecks = 
               const isViolated = status === "VIOLATED";
               const isReview = status === "REVIEW";
               const isPassed = status === "PASSED";
+              const isUnverified = status === "UNVERIFIED";
               const isFailed = status === "CHECK_FAILED";
               const isSkippedOptional = status === "SKIPPED_OPTIONAL";
 
@@ -160,7 +175,11 @@ export default function ChecksCatalogModal({ isOpen, onClose, evaluatedChecks = 
                 <div
                   key={check.id}
                   className={`p-3.5 rounded-xl border ${
-                    isViolated ? "border-red-500/30 bg-red-950/10" : "border-slate-800 bg-slate-950/60"
+                    isViolated
+                      ? "border-red-500/30 bg-red-950/10"
+                      : isUnverified
+                      ? "border-amber-500/30 bg-amber-950/10"
+                      : "border-slate-800 bg-slate-950/60"
                   } space-y-2`}
                 >
                   <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
@@ -215,6 +234,12 @@ export default function ChecksCatalogModal({ isOpen, onClose, evaluatedChecks = 
                           <span className="font-mono text-[10px] text-emerald-500">({check.eval.label})</span>
                         </span>
                       )}
+                      {isUnverified && (
+                        <span className="font-medium text-amber-300 flex items-center gap-1">
+                          <span>? Unverified</span>
+                          <span className="font-mono text-[10px] text-amber-200/90">({check.eval.label})</span>
+                        </span>
+                      )}
                       {isFailed && (
                         <span className="font-medium text-orange-300 flex items-center gap-1">
                           <span>! Check Failed</span>
@@ -227,11 +252,16 @@ export default function ChecksCatalogModal({ isOpen, onClose, evaluatedChecks = 
                           <span className="font-mono text-[10px] text-sky-200/80">(not evaluated)</span>
                         </span>
                       )}
-                      {!isViolated && !isReview && !isPassed && !isFailed && !isSkippedOptional && (
+                      {!isViolated && !isReview && !isPassed && !isUnverified && !isFailed && !isSkippedOptional && (
                         <span className="text-slate-400 font-mono text-[10px]">— No resources in account</span>
                       )}
                     </div>
                   </div>
+                  {isUnverified && check.eval.reason && (
+                    <p className="text-[11px] text-amber-200/90 bg-amber-950/20 border border-amber-500/20 rounded-lg px-2.5 py-1.5 leading-relaxed break-words">
+                      {check.eval.reason}
+                    </p>
+                  )}
                 </div>
               );
             })

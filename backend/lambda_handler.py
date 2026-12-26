@@ -1857,9 +1857,23 @@ def run_scan(
         svc_name = svc_entry["service"]
         keys = [rt["key"] for rt in svc_entry["resource_types"]]
         svc_statuses = [s for s in scanner_statuses if s["key"] in keys]
-        svc_resources_count = sum(len(resources.get(k, [])) for k in keys)
+        svc_resources = [r for k in keys for r in resources.get(k, [])]
+        svc_resources_count = len(svc_resources)
+        svc_has_incomplete_resource = any(
+            r.get("status") == "INCOMPLETE"
+            or (r.get("assessment") or {}).get("status") == "INCOMPLETE"
+            for r in svc_resources
+        )
         svc_failures = [f for f in coverage_failures if f.get("service") == svc_name]
-        svc_state = "INCOMPLETE" if (svc_failures or any(s["status"] != "COMPLETED" for s in svc_statuses)) else "COMPLETE"
+        svc_state = (
+            "INCOMPLETE"
+            if (
+                svc_failures
+                or svc_has_incomplete_resource
+                or any(s["status"] != "COMPLETED" for s in svc_statuses)
+            )
+            else "COMPLETE"
+        )
         service_summary.append({
             "service": svc_name,
             "scope": svc_entry["scope"],

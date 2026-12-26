@@ -1,4 +1,4 @@
-import { SERVICE_COVERAGE_MATRIX, SUPPORTED_SERVICES } from "./constants.js";
+import { RESOURCE_SERVICE_MAP, SERVICE_COVERAGE_MATRIX, SUPPORTED_SERVICES } from "./constants.js";
 
 const ALLOWED_SERVICE_STATUSES = new Set(["COMPLETE", "INCOMPLETE", "SKIPPED_OPTIONAL"]);
 const CANONICAL_SERVICES = SERVICE_COVERAGE_MATRIX.map((entry) => entry.service);
@@ -497,13 +497,65 @@ export function summarizeCoverage(scanResults = {}, evaluatedChecks = [], allRes
       validSkippedOptionalServices.includes(item.service)
   );
 
+  const safeResources = Array.isArray(allResources) ? allResources : [];
+  const incompleteServicesFromResources = new Set();
+  const unverifiedChecksByService = new Map();
+  const unverifiedChecks = [];
+
+  for (const r of safeResources) {
+    const rService = r?.service || RESOURCE_SERVICE_MAP[r?.type] || "";
+    const checksList = Array.isArray(r?.assessment?.checks) ? r.assessment.checks : [];
+    let hasUnverifiedCheck = false;
+    for (const chk of checksList) {
+      if (chk?.status === "UNVERIFIED") {
+        hasUnverifiedCheck = true;
+        if (rService) {
+          unverifiedChecksByService.set(rService, (unverifiedChecksByService.get(rService) || 0) + 1);
+        }
+        unverifiedChecks.push({
+          service: rService || "Unknown",
+          ruleId: chk.rule_id || "",
+          resourceId: r?.id || "",
+          resourceName: r?.name || r?.id || "",
+          region: r?.region || "global",
+          reason:
+            (typeof chk.reason === "string" && chk.reason.trim()) ||
+            "Check could not be verified within the selected scan scope.",
+        });
+      }
+    }
+    if (r?.status === "INCOMPLETE" || r?.assessment?.status === "INCOMPLETE" || hasUnverifiedCheck) {
+      if (rService) incompleteServicesFromResources.add(rService);
+    }
+  }
+
+  // Ensure a service with an INCOMPLETE or UNVERIFIED resource assessment never displays as COMPLETE
+  const effectiveServiceRows = serviceRows.map((row) => {
+    const unvCount = unverifiedChecksByService.get(row.service) || 0;
+    const hasIncompleteResource = incompleteServicesFromResources.has(row.service);
+    if (row.status === "COMPLETE" && hasIncompleteResource) {
+      return {
+        ...row,
+        status: "INCOMPLETE",
+        ...(unvCount > 0 ? { unverified_check_count: unvCount } : {}),
+      };
+    }
+    if (unvCount > 0) {
+      return {
+        ...row,
+        unverified_check_count: unvCount,
+      };
+    }
+    return row;
+  });
+
   // Denominator is ALWAYS anchored to the canonical supported-service catalogue (10)
   const servicesSupportedTotal = SERVICE_COVERAGE_MATRIX.length;
   const servicesSkippedCount = validSkippedOptionalServices.length;
   const servicesTargetCount = Math.max(0, servicesSupportedTotal - servicesSkippedCount);
-  const servicesCompleteCount = serviceRows.filter((s) => s.status === "COMPLETE").length;
-  const servicesFailedCount = serviceRows.filter((s) => s.status === "INCOMPLETE").length;
-  const servicesUnknownCount = serviceRows.filter((s) => s.status === "UNKNOWN").length;
+  const servicesCompleteCount = effectiveServiceRows.filter((s) => s.status === "COMPLETE").length;
+  const servicesFailedCount = effectiveServiceRows.filter((s) => s.status === "INCOMPLETE").length;
+  const servicesUnknownCount = effectiveServiceRows.filter((s) => s.status === "UNKNOWN").length;
 
   const regionsScanned = Array.isArray(coverage.regions_scanned)
     ? coverage.regions_scanned.filter((r) => typeof r === "string" && r.trim())
@@ -523,7 +575,6 @@ export function summarizeCoverage(scanResults = {}, evaluatedChecks = [], allRes
     ? coverage.regions_succeeded.filter((r) => typeof r === "string" && r.trim())
     : regionsScanned.filter((r) => !regionsFailed.includes(r));
 
-  const safeResources = Array.isArray(allResources) ? allResources : [];
   const incompleteResourceCount = safeResources.filter(
     (r) => r?.status === "INCOMPLETE" || r?.assessment?.status === "INCOMPLETE"
   ).length;
@@ -537,7 +588,8 @@ export function summarizeCoverage(scanResults = {}, evaluatedChecks = [], allRes
     failures.length > 0 ||
     servicesFailedCount > 0 ||
     servicesUnknownCount > 0 ||
-    incompleteResourceCount > 0;
+    incompleteResourceCount > 0 ||
+    unverifiedChecks.length > 0;
 
   const coverageStatusLabel = coverageMetadataMissing
     ? "UNKNOWN"
@@ -545,11 +597,11 @@ export function summarizeCoverage(scanResults = {}, evaluatedChecks = [], allRes
     ? "INCOMPLETE"
     : "COMPLETE";
 
-  // Rule evaluation counts: rules belonging to UNKNOWN services cannot count as evaluated
+  // Rule evaluation counts: rules belonging to UNKNOWN services or marked UNVERIFIED cannot count as evaluated
   const safeChecks = Array.isArray(evaluatedChecks) ? evaluatedChecks : [];
   const rulesAvailable = safeChecks.length;
   const unknownServiceSet = new Set(
-    serviceRows.filter((s) => s.status === "UNKNOWN").map((s) => s.service)
+    effectiveServiceRows.filter((s) => s.status === "UNKNOWN").map((s) => s.service)
   );
   const skippedServiceSet = new Set(validSkippedOptionalServices);
   const rulesCanVerifyEvaluated = !coverageMetadataMissing;
@@ -565,7 +617,7 @@ export function summarizeCoverage(scanResults = {}, evaluatedChecks = [], allRes
       const evalStatus = check?.eval?.status;
       if (skippedServiceSet.has(check?.service) || evalStatus === "SKIPPED_OPTIONAL") {
         rulesSkippedOptional++;
-      } else if (unknownServiceSet.has(check?.service)) {
+      } else if (unknownServiceSet.has(check?.service) || evalStatus === "UNVERIFIED") {
         rulesUnverified++;
       } else if (evalStatus === "CHECK_FAILED") {
         rulesFailed++;
@@ -662,6 +714,13 @@ export function summarizeCoverage(scanResults = {}, evaluatedChecks = [], allRes
       `${n} collection error${n === 1 ? "" : "s"} (${formatListPreview(otherServices, 3)})`
     );
   }
+  if (unverifiedChecks.length > 0) {
+    const unvRules = unverifiedChecks.map((u) => `${u.service} ${u.ruleId}`.trim());
+    const n = unverifiedChecks.length;
+    incompleteReasonParts.push(
+      `${n} check${n === 1 ? "" : "s"} could not be verified within the selected scan scope (${formatListPreview(unvRules, 3)})`
+    );
+  }
   if (incompleteReasonParts.length === 0 && incompleteResourceCount > 0) {
     incompleteReasonParts.push(
       `${incompleteResourceCount} incomplete resource check${incompleteResourceCount === 1 ? "" : "s"}`
@@ -754,7 +813,8 @@ export function summarizeCoverage(scanResults = {}, evaluatedChecks = [], allRes
     malformedEntriesCount,
     invalidStatusServices,
     conflictingSkippedServices,
-    serviceRows,
+    serviceRows: effectiveServiceRows,
+    unverifiedChecks,
     servicesSupportedTotal,
     servicesTargetCount,
     servicesCompleteCount,
