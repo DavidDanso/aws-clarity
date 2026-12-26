@@ -23,7 +23,7 @@ import SampleFindingsTeaser from "../components/onboarding/SampleFindingsTeaser"
 import GlossaryTerm from "../components/onboarding/GlossaryTerm";
 import "../styles/onboarding-v2.css";
 
-const RELEASE_VERSION = "1.1.7";
+const RELEASE_VERSION = "1.1.8";
 const RELEASE_WHEEL_FILE = `aws_clarity-${RELEASE_VERSION}-py3-none-any.whl`;
 const RELEASE_TAG_URL = `https://github.com/DavidDanso/aws-clarity/releases/tag/v${RELEASE_VERSION}`;
 const RELEASE_WHEEL_DOWNLOAD_URL = `https://github.com/DavidDanso/aws-clarity/releases/download/v${RELEASE_VERSION}/${RELEASE_WHEEL_FILE}`;
@@ -1622,7 +1622,7 @@ export default function SetupScreen({
                       <p className="text-xs text-[var(--ob-ink-subtle)] pt-1">
                         Large account or want a quick test? Scope specific regions with{" "}
                         <code className="ob-code-inline">--regions us-east-1,eu-west-1</code> (the
-                        default scan checks all enabled regions within a 90-second budget). Append{" "}
+                        default scan checks all enabled regions within a region-scaled 90–180 second budget depending on region count). Append{" "}
                         <code className="ob-code-inline">--profile your-profile</code> if using a
                         named profile.
                       </p>

@@ -3,6 +3,30 @@
 All notable changes to AWS Clarity are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.1.8] — 2026-12-26
+
+### Regional Scan Reliability & Failure Transparency
+- Reduced the local regional/probe worker concurrency cap from 24 to 12 and interleaved collector task submission round-robin across regions so a slow region does not monopolize worker capacity.
+- Replaced the flat 90-second local scan deadline with a deterministic region-scaled budget (`max(90, min(180, 30 + 4.5 * N))` seconds — 90 seconds minimum up to 180 seconds, e.g., 174 seconds across 32 regions), with upfront deadline pre-checks so no new AWS tasks are submitted after expiry and non-blocking `shutdown(wait=False, cancel_futures=True)` cleanup on interrupts and exceptional paths.
+- Separated regional scan failure reporting into distinct categories (scan time-budget expiration, AWS endpoint connection timeout, preflight connectivity failure, IAM permission denial, AWS throttling, and other collection errors) in both CLI output and the web dashboard.
+
+### CloudTrail Shadow-Trail Detection & `UNVERIFIED` Status Propagation
+- Updated CloudTrail discovery to use `cloudtrail:DescribeTrails(includeShadowTrails=True)` (deduplicated by ARN preferring each trail's `HomeRegion`) and resolve surviving shadow-trail logging status via `cloudtrail:GetTrailStatus` using the full `TrailARN` within the selected-region scope without contacting unselected regions.
+- Marked shadow-trail `CT-001` checks whose logging status cannot be established within an explicit `--regions` scope as `UNVERIFIED` (keeping the trail and CloudTrail service `INCOMPLETE` and withholding the health score, never falsely marking them `HEALTHY` or `PASSED`, and distinguishing them from genuine permission or API failures across `service_summary`, Rules Catalog, Coverage Modal, DetailDrawer, and Scan Comparison).
+- Hardened `build_cloudtrail_account_advisories()` so `CRITICAL` `CT-000` is emitted only when every target region has an explicitly `COMPLETED` CloudTrail status entry under full all-regions discovery; incomplete or explicit `--regions` scans emit non-penalizing `INFO` advisories instead.
+
+### Dashboard Usability, Coverage Clarity & KPI Accuracy
+- Surfaced all material incomplete-coverage causes together in the Account Overview and Coverage Modal (distinguishing unreachable regions, time-budget expirations, missing IAM permissions, throttling, unverified checks, and intentionally skipped optional S3 checks).
+- Excluded `INFO`-only `HEALTHY` cost-review notes (`EC2-001`, `NAT-002`, `SNAP-001`, `DDB-002`) and non-cost `Operational Concern` findings (`IGW-001`) from actionable Cost Waste KPIs, report `cost_risk_findings`, and the Cost Waste table filter, and added a concise overlap note in the dashboard.
+- Switched the Resource Table to stacked cards below `900px` (`@container (width < 900px)`) and tightened desktop column sizing to eliminate horizontal clipping on tablet (`768×1024`) while preserving the 6-column desktop table.
+- Added plain-English severity weight definitions (`CRITICAL -10`, `WARNING -4`, `UNUSED -1`, `INFO 0`) and rating bands to the Score Modal and Checks Catalog, and kept `"How health score & severities work →"` accessible even when the numeric health score is withheld.
+
+### CI & Infrastructure Hardening (Merged Since v1.1.7)
+- Decoupled independent macOS compatibility testing (`macos-15-intel`) from release publication in GitHub Actions and added automated execution of the frontend coverage, KPI, tablet-layout, score-explanation, and `UNVERIFIED` backend-to-frontend/browser regression suites in `.github/workflows/ci-release.yml`.
+- Hardened production static-hosting Terraform (`infra/s3_hosting.tf`) by setting `force_destroy = false` on the frontend S3 bucket and removing the unused destroy-time `null_resource`.
+
+---
+
 ## [1.1.7] — 2026-12-21
 
 - v1.1.7: corrected cost wording on the website
