@@ -122,6 +122,13 @@ export default function ChecksCatalogModal({ isOpen, onClose, evaluatedChecks = 
               </button>
             ))}
           </div>
+          <p className="text-[10px] text-slate-400 leading-relaxed">
+            Severity weights:{" "}
+            <span className="font-mono text-red-400">CRITICAL</span> (−10 pts) ·{" "}
+            <span className="font-mono text-amber-400">WARNING</span> (−4 pts) ·{" "}
+            <span className="font-mono text-sky-300">UNUSED</span> (−1 pt) ·{" "}
+            <span className="font-mono text-slate-300">INFO</span> (0 pts, review only)
+          </p>
         </div>
 
         <div

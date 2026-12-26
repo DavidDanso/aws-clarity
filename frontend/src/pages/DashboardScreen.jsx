@@ -194,7 +194,6 @@ export default function DashboardScreen({
 
   const isIncompleteScan = coverageSummary.isIncomplete;
   const regionsScanned = coverageSummary.regionsScanned;
-  const regionsFailed = coverageSummary.regionsFailed;
   const regionsSucceededCount = coverageSummary.regionsSucceeded.length;
 
   const previousScanIncomplete =
@@ -512,7 +511,7 @@ export default function DashboardScreen({
                         onClick={() => setScoreModalOpen(true)}
                         className="text-[11px] text-slate-300 hover:text-teal-300 transition-colors bg-transparent border-0 p-0 cursor-pointer"
                       >
-                        How this score is calculated (not a certification) →
+                        How health score &amp; severities work (not a certification) →
                       </button>
                     </div>
                   ) : (
@@ -531,13 +530,22 @@ export default function DashboardScreen({
                       <p className="text-xs text-slate-300 leading-relaxed">
                         {coverageSummary.incompleteSummaryText}
                       </p>
-                      <button
-                        type="button"
-                        onClick={() => setCoverageModalOpen(true)}
-                        className="text-xs font-semibold text-orange-300 hover:text-orange-200 underline underline-offset-2 bg-transparent border-0 p-0 cursor-pointer"
-                      >
-                        See coverage &amp; failure details →
-                      </button>
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setCoverageModalOpen(true)}
+                          className="text-xs font-semibold text-orange-300 hover:text-orange-200 underline underline-offset-2 bg-transparent border-0 p-0 cursor-pointer"
+                        >
+                          See coverage &amp; failure details →
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setScoreModalOpen(true)}
+                          className="text-xs font-medium text-slate-300 hover:text-teal-300 underline underline-offset-2 bg-transparent border-0 p-0 cursor-pointer"
+                        >
+                          How health score &amp; severities work →
+                        </button>
+                      </div>
                     </div>
                   )}
 
@@ -1000,6 +1008,7 @@ export default function DashboardScreen({
         onClose={() => setScoreModalOpen(false)}
         scoreData={scoreData}
         coverageFailuresCount={coverageFailures.length}
+        incompleteSummaryText={coverageSummary.incompleteSummaryText}
         skippedOptionalServices={skippedOptionalServices}
       />
 
