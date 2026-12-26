@@ -223,7 +223,8 @@ class TestIssue2CloudTrailDetection(unittest.TestCase):
         self.assertEqual(report["summary"]["finding_counts"]["critical"], 0)
 
     def test_06_multi_region_shadow_trail_found_when_home_region_unavailable(self):
-        """If a multi-region trail's HomeRegion fails, shadow trail in a checked region discovers it."""
+        """If a multi-region trail's HomeRegion fails, shadow trail in a checked region discovers it
+        and checks status via full ARN on the reachable shadow region endpoint."""
         sess, ct_clients = _make_ct_session(
             ["us-east-1", "eu-west-1", "ap-southeast-1"],
             {
@@ -232,8 +233,8 @@ class TestIssue2CloudTrailDetection(unittest.TestCase):
                         'Connect timeout on endpoint URL: "https://cloudtrail.us-east-1.amazonaws.com/"'
                     )
                 },
-                "eu-west-1": {"trails": [MULTI_REGION_TRAIL_US_EAST_1]},
-                "ap-southeast-1": {"trails": [MULTI_REGION_TRAIL_US_EAST_1]},
+                "eu-west-1": {"trails": [MULTI_REGION_TRAIL_US_EAST_1], "status": {"IsLogging": True}},
+                "ap-southeast-1": {"trails": [MULTI_REGION_TRAIL_US_EAST_1], "status": {"IsLogging": True}},
             },
         )
         report = local_engine.run_local_scan(sess, regions="all", include_s3_checks=False)
@@ -245,10 +246,18 @@ class TestIssue2CloudTrailDetection(unittest.TestCase):
         self.assertEqual(trails[0]["region"], "us-east-1")
         # No CT-000 absence advisory because a multi-region trail WAS found
         self.assertEqual(report["account_advisories"], [])
-        # Logging status (CT-001) could not be verified without HomeRegion -> CHECK_FAILED (not PASSED!)
+        # Overall scan stays INCOMPLETE because us-east-1 failed DescribeTrails
+        self.assertEqual(report["status"], "INCOMPLETE")
+        self.assertFalse(report["summary"]["health_score_available"])
+        # GetTrailStatus was called once post-dedup on a reachable shadow region using full TrailARN
+        total_shadow_status_calls = (
+            ct_clients["eu-west-1"].get_trail_status.call_count
+            + ct_clients["ap-southeast-1"].get_trail_status.call_count
+        )
+        self.assertEqual(total_shadow_status_calls, 1)
+        ct_clients["us-east-1"].get_trail_status.assert_not_called()
         ct001 = next(c for c in trails[0]["assessment"]["checks"] if c["rule_id"] == "CT-001")
-        self.assertEqual(ct001["status"], "CHECK_FAILED")
-        ct_clients["eu-west-1"].get_trail_status.assert_not_called()
+        self.assertEqual(ct001["status"], "PASSED")
 
     def test_07_single_region_trail_found_correctly(self):
         """A single-region trail is discovered accurately and evaluated with CT-002 WARNING."""
@@ -317,20 +326,110 @@ class TestIssue2CloudTrailDetection(unittest.TestCase):
         self.assertIn("selected region", f"{adv['title']} {adv['why']}".lower())
 
     def test_10_explicit_regions_subset_with_trail_reports_presence(self):
-        """Explicit --regions scan with a trail (local or shadow) reports presence with no CT-000."""
+        """Explicit --regions scan with a healthy local or shadow trail stays COMPLETE with score available,
+        zero unscanned-region failures, and never queries regions outside --regions."""
         sess_local, _ = _make_ct_session(
             ["eu-west-1"], {"eu-west-1": {"trails": [SINGLE_REGION_TRAIL_EU_WEST_1]}}
         )
         rep_local = local_engine.run_local_scan(sess_local, regions=["eu-west-1"], include_s3_checks=False)
+        self.assertEqual(rep_local["status"], "COMPLETE")
+        self.assertTrue(rep_local["summary"]["health_score_available"])
+        self.assertEqual(rep_local["coverage"]["failures"], [])
+        self.assertEqual(rep_local["permission_checks"]["CloudTrail"]["status"], "PASSED")
         self.assertEqual(rep_local["account_advisories"], [])
         self.assertEqual(len(rep_local["resources"]["cloudtrail_trails"]), 1)
 
-        sess_shadow, _ = _make_ct_session(
-            ["eu-west-1"], {"eu-west-1": {"trails": [MULTI_REGION_TRAIL_US_EAST_1]}}
+        # Multi-region shadow trail homed in us-east-1 discovered while scanning --regions eu-west-1
+        sess_shadow, ct_clients = _make_ct_session(
+            ["eu-west-1", "us-east-1"],
+            {
+                "eu-west-1": {"trails": [MULTI_REGION_TRAIL_US_EAST_1], "status": {"IsLogging": True}},
+                "us-east-1": {"trails": [MULTI_REGION_TRAIL_US_EAST_1], "status": {"IsLogging": True}},
+            },
         )
         rep_shadow = local_engine.run_local_scan(sess_shadow, regions=["eu-west-1"], include_s3_checks=False)
         self.assertEqual(rep_shadow["account_advisories"], [])
         self.assertEqual(len(rep_shadow["resources"]["cloudtrail_trails"]), 1)
+        self.assertEqual(rep_shadow["status"], "COMPLETE")
+        self.assertTrue(rep_shadow["summary"]["health_score_available"])
+        self.assertEqual(rep_shadow["coverage"]["failures"], [])
+        self.assertEqual(rep_shadow["permission_checks"]["CloudTrail"]["status"], "PASSED")
+        self.assertEqual(rep_shadow["resources"]["cloudtrail_trails"][0]["status"], "HEALTHY")
+        # Must call GetTrailStatus on selected region eu-west-1 with full ARN, NEVER on unselected us-east-1
+        ct_clients["eu-west-1"].get_trail_status.assert_called_once_with(
+            Name=MULTI_REGION_TRAIL_US_EAST_1["TrailARN"]
+        )
+        ct_clients["us-east-1"].describe_trails.assert_not_called()
+        ct_clients["us-east-1"].get_trail_status.assert_not_called()
+
+    def test_10b_explicit_regions_shadow_trail_logging_disabled_triggers_ct001(self):
+        """When a shadow trail in a selected region reports IsLogging=False, CT-001 CRITICAL fires cleanly."""
+        sess, ct_clients = _make_ct_session(
+            ["eu-west-1", "us-east-1"],
+            {
+                "eu-west-1": {"trails": [MULTI_REGION_TRAIL_US_EAST_1], "status": {"IsLogging": False}},
+                "us-east-1": {"trails": [MULTI_REGION_TRAIL_US_EAST_1], "status": {"IsLogging": False}},
+            },
+        )
+        rep = local_engine.run_local_scan(sess, regions=["eu-west-1"], include_s3_checks=False)
+        self.assertEqual(rep["status"], "COMPLETE")
+        self.assertTrue(rep["summary"]["health_score_available"])
+        self.assertEqual(rep["coverage"]["failures"], [])
+        self.assertEqual(rep["permission_checks"]["CloudTrail"]["status"], "PASSED")
+        trail = rep["resources"]["cloudtrail_trails"][0]
+        self.assertEqual(trail["status"], "CRITICAL")
+        self.assertEqual([i["rule_id"] for i in trail["issues"]], ["CT-001"])
+        ct_clients["us-east-1"].get_trail_status.assert_not_called()
+
+    def test_10c_explicit_regions_shadow_trail_access_denied_attributes_selected_region(self):
+        """Genuine AccessDenied on shadow GetTrailStatus marks INCOMPLETE, MISSING permission, and attributes selected region."""
+        denied = ClientError(
+            {"Error": {"Code": "AccessDeniedException", "Message": "Not authorized for GetTrailStatus"}},
+            "GetTrailStatus",
+        )
+        sess, ct_clients = _make_ct_session(
+            ["eu-west-1", "us-east-1"],
+            {
+                "eu-west-1": {"trails": [MULTI_REGION_TRAIL_US_EAST_1], "status_error": denied},
+                "us-east-1": {"trails": [MULTI_REGION_TRAIL_US_EAST_1]},
+            },
+        )
+        rep = local_engine.run_local_scan(sess, regions=["eu-west-1"], include_s3_checks=False)
+        self.assertEqual(rep["status"], "INCOMPLETE")
+        self.assertFalse(rep["summary"]["health_score_available"])
+        self.assertEqual(rep["permission_checks"]["CloudTrail"]["status"], "MISSING")
+        self.assertEqual(len(rep["coverage"]["failures"]), 1)
+        fail = rep["coverage"]["failures"][0]
+        self.assertEqual(fail["region"], "eu-west-1", "Failure must be attributed to selected region, never unscanned HomeRegion")
+        self.assertEqual(fail["category"], "PERMISSION_DENIED")
+        self.assertEqual(fail["required_permission"], "cloudtrail:GetTrailStatus")
+        ct_clients["us-east-1"].get_trail_status.assert_not_called()
+
+    def test_10d_explicit_regions_shadow_trail_unverifiable_status_is_unassessed_not_collection_failure(self):
+        """If GetTrailStatus returns TrailNotFoundException on a shadow replica during --regions scan,
+        mark CT-001 UNVERIFIED (not HEALTHY, and NOT a fabricated COLLECTION_ERROR in an unscanned region)."""
+        not_found = ClientError(
+            {"Error": {"Code": "TrailNotFoundException", "Message": "Trail not found in eu-west-1"}},
+            "GetTrailStatus",
+        )
+        sess, ct_clients = _make_ct_session(
+            ["eu-west-1", "us-east-1"],
+            {
+                "eu-west-1": {"trails": [MULTI_REGION_TRAIL_US_EAST_1], "status_error": not_found},
+                "us-east-1": {"trails": [MULTI_REGION_TRAIL_US_EAST_1]},
+            },
+        )
+        rep = local_engine.run_local_scan(sess, regions=["eu-west-1"], include_s3_checks=False)
+        self.assertEqual(rep["status"], "INCOMPLETE")
+        self.assertFalse(rep["summary"]["health_score_available"])
+        # Must NOT invent a collection failure or blame unscanned us-east-1 or mark CloudTrail UNAVAILABLE
+        self.assertEqual(rep["coverage"]["failures"], [])
+        self.assertEqual(rep["permission_checks"]["CloudTrail"]["status"], "PASSED")
+        trail = rep["resources"]["cloudtrail_trails"][0]
+        self.assertEqual(trail["status"], "INCOMPLETE", "Unverified shadow trail must never be marked HEALTHY")
+        ct001 = next(c for c in trail["assessment"]["checks"] if c["rule_id"] == "CT-001")
+        self.assertEqual(ct001["status"], "UNVERIFIED")
+        ct_clients["us-east-1"].get_trail_status.assert_not_called()
 
     def test_11_cloudtrail_iam_permission_scope_unchanged(self):
         """Must not add any new CloudTrail IAM permissions."""
@@ -338,6 +437,73 @@ class TestIssue2CloudTrailDetection(unittest.TestCase):
         ct_actions = sorted(a for a in default_actions if a.startswith("cloudtrail:"))
         self.assertEqual(ct_actions, ["cloudtrail:DescribeTrails", "cloudtrail:GetTrailStatus"])
         self.assertEqual(len(default_actions), 29)
+
+    def test_12_missing_regional_status_entry_never_emits_critical_ct000(self):
+        """Missing regional CloudTrail status entry in scanner_statuses must NEVER allow CRITICAL CT-000."""
+        import lambda_handler
+
+        # Only us-east-1 has a COMPLETED status; eu-west-1 is missing from scanner_statuses
+        advisories = lambda_handler.build_cloudtrail_account_advisories(
+            trails=[],
+            scanner_statuses=[
+                {"key": "cloudtrail_trails", "region": "us-east-1", "status": "COMPLETED"}
+            ],
+            target_regions=["us-east-1", "eu-west-1"],
+            scan_all_regions=True,
+            region_discovery={"status": "COMPLETE"},
+        )
+        self.assertEqual(len(advisories), 1)
+        adv = advisories[0]
+        self.assertEqual(adv["rule_id"], "CT-000")
+        self.assertEqual(adv["severity"], "INFO", "Missing regional status must NOT emit CRITICAL CT-000")
+        self.assertEqual(adv["advisory_status"], "INCOMPLETE_DISCOVERY")
+        self.assertEqual(adv["evidence"]["RegionsChecked"], "1")
+        self.assertEqual(adv["evidence"]["RegionsUnchecked"], "1")
+        self.assertIn("eu-west-1", adv["evidence"]["UncheckedRegions"])
+
+    def test_13_incomplete_or_empty_target_regions_and_explicit_missing_region(self):
+        """Incomplete discovery, empty target_regions, or missing explicit region never emit CRITICAL CT-000."""
+        import lambda_handler
+
+        # Incomplete status entry -> INFO INCOMPLETE_DISCOVERY
+        adv_inc = lambda_handler.build_cloudtrail_account_advisories(
+            trails=[],
+            scanner_statuses=[
+                {"key": "cloudtrail_trails", "region": "us-east-1", "status": "COMPLETED"},
+                {"key": "cloudtrail_trails", "region": "eu-west-1", "status": "INCOMPLETE"},
+            ],
+            target_regions=["us-east-1", "eu-west-1"],
+            scan_all_regions=True,
+            region_discovery={"status": "COMPLETE"},
+        )
+        self.assertEqual(adv_inc[0]["severity"], "INFO")
+        self.assertEqual(adv_inc[0]["advisory_status"], "INCOMPLETE_DISCOVERY")
+
+        # Empty target_regions -> STATUS_NOT_ESTABLISHED (never CRITICAL)
+        adv_empty = lambda_handler.build_cloudtrail_account_advisories(
+            trails=[],
+            scanner_statuses=[
+                {"key": "cloudtrail_trails", "region": "us-east-1", "status": "COMPLETED"}
+            ],
+            target_regions=[],
+            scan_all_regions=True,
+            region_discovery={"status": "COMPLETE"},
+        )
+        self.assertEqual(adv_empty[0]["severity"], "INFO")
+
+        # Explicit --regions scan with one region missing from scanner_statuses -> INFO SELECTED_REGIONS_ONLY
+        adv_explicit = lambda_handler.build_cloudtrail_account_advisories(
+            trails=[],
+            scanner_statuses=[
+                {"key": "cloudtrail_trails", "region": "us-east-1", "status": "COMPLETED"}
+            ],
+            target_regions=["us-east-1", "eu-west-1"],
+            scan_all_regions=False,
+            region_discovery={"status": "COMPLETE"},
+        )
+        self.assertEqual(adv_explicit[0]["severity"], "INFO")
+        self.assertEqual(adv_explicit[0]["advisory_status"], "SELECTED_REGIONS_ONLY")
+        self.assertIn("eu-west-1", adv_explicit[0]["evidence"]["RegionsFailed"])
 
 
 if __name__ == "__main__":

@@ -811,10 +811,12 @@ def _assessment(
     issues: list[dict],
     rule_errors: dict | None = None,
     superseded_rules: dict | None = None,
+    unverified_rules: dict | None = None,
 ) -> dict:
-    """Return explicit per-rule evaluation states (PASSED / REVIEW / VIOLATED / SUPERSEDED / CHECK_FAILED)."""
+    """Return explicit per-rule evaluation states (PASSED / REVIEW / VIOLATED / SUPERSEDED / UNVERIFIED / CHECK_FAILED)."""
     rule_errors = rule_errors or {}
     superseded_rules = superseded_rules or {}
+    unverified_rules = unverified_rules or {}
     results = []
     for rule_id in rule_ids:
         missing = _missing_rule_fields(raw, rule_id)
@@ -822,6 +824,9 @@ def _assessment(
         if rule_id in rule_errors:
             status = "CHECK_FAILED"
             reason = rule_errors[rule_id]
+        elif rule_id in unverified_rules:
+            status = "UNVERIFIED"
+            reason = unverified_rules[rule_id]
         elif missing:
             status = "CHECK_FAILED"
             reason = "Missing required AWS configuration field(s): " + ", ".join(missing)
@@ -838,9 +843,9 @@ def _assessment(
             check["reason"] = reason
         results.append(check)
 
-    failed_count = sum(item["status"] == "CHECK_FAILED" for item in results)
+    incomplete_count = sum(item["status"] in ("CHECK_FAILED", "UNVERIFIED") for item in results)
     return {
-        "status": "INCOMPLETE" if failed_count > 0 else "COMPLETE",
+        "status": "INCOMPLETE" if incomplete_count > 0 else "COMPLETE",
         "checks": results,
     }
 
@@ -1048,6 +1053,7 @@ def evaluate(
 
             issues = []
             superseded_rules = {}
+            unverified_rules = {}
 
             # ------------------------------------------------------------------
             # S3 Buckets
@@ -1948,12 +1954,14 @@ def evaluate(
             # ------------------------------------------------------------------
             elif r_type == "cloudtrail_trails":
                 trail_name = r["name"]
-                if raw.get("discovered_via_shadow") and raw.get("is_logging") is None and "CT-001" not in rule_errors:
+                if raw.get("shadow_status_unverified_reason") and raw.get("is_logging") is None and "CT-001" not in rule_errors:
+                    unverified_rules["CT-001"] = raw["shadow_status_unverified_reason"]
+                elif raw.get("discovered_via_shadow") and raw.get("is_logging") is None and "CT-001" not in rule_errors:
                     shadow_reg = raw.get("shadow_discovered_in_region") or "a checked region"
                     home_reg = raw.get("home_region") or r.get("region") or "its home region"
                     rule_errors["CT-001"] = (
                         f"Trail discovered via shadow replica in {shadow_reg}; live logging status "
-                        f"(GetTrailStatus) requires inspecting home region {home_reg}."
+                        f"(GetTrailStatus) could not be verified in {shadow_reg} or {home_reg}."
                     )
                 if raw.get("is_logging") is False:
                     issues.append(_issue(
@@ -2006,7 +2014,7 @@ def evaluate(
                     unique_issues.append(issue)
 
             r["issues"] = unique_issues
-            assessment = _assessment(rule_ids, raw, unique_issues, rule_errors, superseded_rules)
+            assessment = _assessment(rule_ids, raw, unique_issues, rule_errors, superseded_rules, unverified_rules)
             r["assessment"] = assessment
 
             has_crit = any(i["severity"] == "CRITICAL" for i in unique_issues)

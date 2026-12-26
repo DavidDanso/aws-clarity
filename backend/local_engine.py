@@ -61,7 +61,7 @@ from lambda_handler import (
     discover_enabled_regions,
     summarize_coverage_failures,
 )
-from scanner import iam, s3
+from scanner import cloudtrail, iam, s3
 from scanner.misconfig import SERVICE_COVERAGE_MATRIX, evaluate, get_rules_catalog
 from utils import (
     CachedSession,
@@ -1421,6 +1421,7 @@ def run_local_scan(
         })
 
     global_timed_out = False
+    global_completed_cleanly = False
     try:
         reg_res, reg_statuses, reg_failures = _scan_region_batch_local(
             cached,
@@ -1528,11 +1529,22 @@ def run_local_scan(
                 "required_permission": None,
                 "category": "TIME_BUDGET_EXCEEDED",
             })
+        global_completed_cleanly = not global_timed_out
     finally:
-        global_executor.shutdown(wait=not global_timed_out, cancel_futures=global_timed_out)
+        global_executor.shutdown(
+            wait=global_completed_cleanly,
+            cancel_futures=not global_completed_cleanly,
+        )
 
     for key in list(resources.keys()):
         resources[key] = _deduplicate_resources(resources[key])
+
+    cloudtrail.resolve_shadow_trail_statuses(
+        cached,
+        resources.get("cloudtrail_trails", []),
+        target_regions=target_regions,
+        scan_all_regions=scan_all_regions,
+    )
 
     for svc_entry in SERVICE_COVERAGE_MATRIX:
         svc_name = svc_entry["service"]
@@ -1591,10 +1603,11 @@ def run_local_scan(
 
     for r in all_resources:
         resource_key = next((k for k, v in resources.items() if isinstance(v, list) and r in v), "")
+        error_regions = r.pop("assessment_error_regions", None) or {}
         for chk in (r.get("assessment") or {}).get("checks", []):
             if chk.get("status") == "CHECK_FAILED":
                 chk_reason = chk.get("reason", "Check could not complete")
-                chk_region = r.get("region", "global")
+                chk_region = error_regions.get(chk.get("rule_id")) or r.get("region", "global")
                 coverage_failures.append({
                     "service": r.get("service", ""),
                     "label": f"{r.get('name')} ({chk.get('rule_id')})",
@@ -1669,7 +1682,7 @@ def run_local_scan(
             if i.get("severity") != "INFO"
             and (
                 i.get("category") in ("Potential Cost Waste", "Cost Risk", "Unused")
-                or i.get("severity") == "UNUSED"
+                or (not i.get("category") and i.get("severity") == "UNUSED")
             )
         ),
         "health_score_available": not is_incomplete,

@@ -1,5 +1,12 @@
 from botocore.exceptions import ClientError
 from exceptions import ScannerError
+from utils import redact_credential_strings
+
+_SHADOW_STATUS_UNAVAILABLE_CODES = frozenset({
+    "TrailNotFoundException",
+    "InvalidHomeRegionException",
+    "InvalidTrailNameException",
+})
 
 
 def scan(session, region="us-east-1"):
@@ -24,7 +31,9 @@ def scan(session, region="us-east-1"):
         is_logging = None
         has_delivery_error = False
         if not is_shadow:
-            # AWS CloudTrail requires GetTrailStatus to be invoked in the trail's HomeRegion.
+            # Query HomeRegion directly here; surviving shadow replicas (when HomeRegion
+            # was excluded via --regions or unreachable) resolve GetTrailStatus post-dedup
+            # against their already-scanned shadow region endpoint using the full TrailARN.
             try:
                 status_resp = ct.get_trail_status(Name=trail_arn)
                 is_logging = status_resp.get("IsLogging")
@@ -66,3 +75,83 @@ def scan(session, region="us-east-1"):
         resources.append(item)
 
     return resources
+
+
+def resolve_shadow_trail_statuses(
+    session,
+    trails: list[dict],
+    *,
+    target_regions: list[str] | None = None,
+    scan_all_regions: bool = True,
+) -> None:
+    """Resolve GetTrailStatus for deduplicated shadow trails using their full ARN against
+    the already-selected shadow region endpoint (never contacting unscanned regions).
+
+    Per AWS CloudTrail API Reference (GetTrailStatus), querying a shadow trail requires
+    specifying its full TrailARN against the regional endpoint being inspected.
+    """
+    if session is None or not trails:
+        return
+    allowed_regions = set(target_regions or [])
+
+    for trail in trails:
+        raw = trail.get("raw") if isinstance(trail.get("raw"), dict) else {}
+        if not raw.get("discovered_via_shadow") or raw.get("is_logging") is not None:
+            continue
+
+        shadow_region = raw.get("shadow_discovered_in_region")
+        home_region = raw.get("home_region") or trail.get("region")
+        trail_arn = raw.get("arn") or trail.get("id")
+        home_outside_explicit_scope = (
+            not scan_all_regions
+            and bool(allowed_regions)
+            and home_region not in allowed_regions
+        )
+
+        # Strictly stay within the selected region(s); never contact an unselected HomeRegion.
+        if not shadow_region or (allowed_regions and shadow_region not in allowed_regions):
+            if home_outside_explicit_scope:
+                raw["shadow_status_unverified_reason"] = (
+                    f"Trail logging status could not be verified within selected --regions scope; "
+                    f"HomeRegion {home_region} was not selected."
+                )
+            continue
+
+        if not (isinstance(trail_arn, str) and trail_arn.startswith("arn:")):
+            if home_outside_explicit_scope:
+                raw["shadow_status_unverified_reason"] = (
+                    f"Trail logging status could not be verified from shadow replica in {shadow_region} "
+                    f"(full Trail ARN unavailable); HomeRegion {home_region} was outside selected --regions scope."
+                )
+            else:
+                trail.setdefault("assessment_errors", {})["CT-001"] = (
+                    f"Could not inspect shadow trail logging status in {shadow_region}: full Trail ARN unavailable"
+                )
+                trail.setdefault("assessment_error_regions", {})["CT-001"] = shadow_region
+            continue
+
+        try:
+            ct = session.client("cloudtrail", region_name=shadow_region)
+            status_resp = ct.get_trail_status(Name=trail_arn)
+            raw["is_logging"] = status_resp.get("IsLogging")
+            raw["has_delivery_error"] = bool(status_resp.get("LatestDeliveryError"))
+            raw["status_checked_in_region"] = shadow_region
+        except ClientError as e:
+            code = e.response.get("Error", {}).get("Code", "AWS error")
+            if code in _SHADOW_STATUS_UNAVAILABLE_CODES and home_outside_explicit_scope:
+                raw["shadow_status_unverified_reason"] = (
+                    f"Trail logging status could not be verified from shadow replica in {shadow_region} "
+                    f"({code}); HomeRegion {home_region} was outside selected --regions scope."
+                )
+            else:
+                trail.setdefault("assessment_errors", {})["CT-001"] = (
+                    f"Could not inspect trail logging status in {shadow_region}: "
+                    f"{code} ({redact_credential_strings(str(e))})"
+                )
+                trail.setdefault("assessment_error_regions", {})["CT-001"] = shadow_region
+        except Exception as e:
+            trail.setdefault("assessment_errors", {})["CT-001"] = (
+                f"Could not inspect trail logging status in {shadow_region}: "
+                f"{redact_credential_strings(str(e))}"
+            )
+            trail.setdefault("assessment_error_regions", {})["CT-001"] = shadow_region

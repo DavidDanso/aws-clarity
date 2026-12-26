@@ -373,6 +373,97 @@ class TestIssue1RegionalScanReliability(unittest.TestCase):
             {"us-east-1", "us-west-1", "eu-west-1", "ap-south-1"},
         )
 
+    def test_e_expired_deadline_before_dispatch_submits_zero_collectors(self):
+        """If preflight already exhausted deadline_s, zero AWS collector tasks may be submitted
+        and all unsubmitted collectors must be accounted for as TIMED_OUT / TIME_BUDGET_EXCEEDED."""
+        import boto3
+
+        real_sess = boto3.Session(
+            aws_access_key_id="testing",
+            aws_secret_access_key="testing",
+            region_name="us-east-1",
+        )
+        collector_calls = []
+
+        def _slow_probe(_reg, _timeout=1.0):
+            time.sleep(0.15)
+            return True, None
+
+        def _spy_collector(_s, reg):
+            collector_calls.append(reg)
+            return []
+
+        with patch("lambda_handler._probe_region_endpoint", side_effect=_slow_probe), \
+             patch("lambda_handler._get_regional_scanners", return_value={
+                 "ec2_instances": _spy_collector,
+                 "vpcs": _spy_collector,
+             }):
+            _res, statuses, failures = lambda_handler._scan_region_batch_local(
+                real_sess,
+                ["us-east-1", "eu-west-1"],
+                is_real_boto_session=True,
+                deadline_s=0.05,
+                probe_timeout_s=0.5,
+                max_workers_cap=12,
+            )
+
+        self.assertEqual(
+            collector_calls,
+            [],
+            f"Must not submit new AWS collector work after deadline expired; submitted: {collector_calls}",
+        )
+        self.assertEqual(len(statuses), 4)
+        self.assertTrue(all(s["status"] == "TIMED_OUT" for s in statuses))
+        self.assertEqual(len(failures), 4)
+        self.assertTrue(all(f["category"] == "TIME_BUDGET_EXCEEDED" for f in failures))
+
+    def test_e_keyboard_interrupt_cancels_futures_non_blocking(self):
+        """Ctrl-C (KeyboardInterrupt) inside regional wait must call shutdown(wait=False, cancel_futures=True)."""
+        shutdown_calls = []
+        orig_shutdown = concurrent.futures.ThreadPoolExecutor.shutdown
+
+        def _spy_shutdown(self_exec, wait=True, *, cancel_futures=False):
+            shutdown_calls.append((wait, cancel_futures))
+            return orig_shutdown(self_exec, wait=False, cancel_futures=True)
+
+        sess = MagicMock()
+        with patch.object(concurrent.futures.ThreadPoolExecutor, "shutdown", _spy_shutdown), \
+             patch("lambda_handler.concurrent.futures.wait", side_effect=KeyboardInterrupt("Ctrl-C")), \
+             patch("lambda_handler._get_regional_scanners", return_value={"vpcs": lambda _s, _r: []}):
+            with self.assertRaises(KeyboardInterrupt):
+                lambda_handler._scan_region_batch_local(
+                    sess, ["us-east-1"], is_real_boto_session=False, deadline_s=10.0, max_workers_cap=4
+                )
+
+        self.assertTrue(shutdown_calls, "Expected executor.shutdown() to be called")
+        self.assertEqual(
+            shutdown_calls[-1],
+            (False, True),
+            f"KeyboardInterrupt must use non-blocking cancel shutdown, got {shutdown_calls}",
+        )
+
+    def test_e_unexpected_exception_in_regional_batch_cancels_global_executor_non_blocking(self):
+        """Unexpected exception during regional scan must shut down global_executor with wait=False, cancel_futures=True."""
+        shutdown_calls = []
+        orig_shutdown = concurrent.futures.ThreadPoolExecutor.shutdown
+
+        def _spy_shutdown(self_exec, wait=True, *, cancel_futures=False):
+            shutdown_calls.append((wait, cancel_futures))
+            return orig_shutdown(self_exec, wait=False, cancel_futures=True)
+
+        sess = _make_mock_session(regions=("us-east-1",))
+        with patch.object(concurrent.futures.ThreadPoolExecutor, "shutdown", _spy_shutdown), \
+             patch("local_engine._scan_region_batch_local", side_effect=RuntimeError("boom")):
+            with self.assertRaises(RuntimeError):
+                local_engine.run_local_scan(sess, regions=["us-east-1"], include_s3_checks=False)
+
+        self.assertTrue(shutdown_calls, "Expected global_executor.shutdown() to be called")
+        self.assertEqual(
+            shutdown_calls[-1],
+            (False, True),
+            f"Unexpected exception must cancel global futures non-blocking, got {shutdown_calls}",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -106,6 +106,36 @@ assert.equal(overlapScore.warning, 1);
 assert.equal(overlapScore.potentialCostWaste, 1);
 assert.equal(overlapScore.healthy, 0);
 
+// 3b. IGW-001 (UNUSED, Operational Concern) must NOT increase cost-waste or costAndUnusedFindings
+const igwUnusedResource = {
+  id: "igw-unattached1",
+  name: "orphan-igw",
+  type: "Internet Gateway",
+  region: "us-east-1",
+  status: "UNUSED",
+  assessment: { status: "COMPLETE", checks: [{ rule_id: "IGW-001", status: "FAILED" }] },
+  issues: [
+    {
+      rule_id: "IGW-001",
+      severity: "UNUSED",
+      category: "Operational Concern",
+      title: "Unattached Internet Gateway",
+    },
+  ],
+};
+const withIgwScore = computeScore([...demoResources, igwUnusedResource], true, demo.account_advisories);
+assert.equal(withIgwScore.unused, 3, "IGW-001 counts toward UNUSED severity");
+assert.equal(
+  withIgwScore.potentialCostWaste,
+  3,
+  "IGW-001 (Operational Concern) must NOT increase displayed potentialCostWaste"
+);
+assert.equal(
+  withIgwScore.costAndUnusedFindings,
+  3,
+  "IGW-001 (Operational Concern) must NOT increase displayed costAndUnusedFindings"
+);
+
 // 4. ResourceTable must use isActionableCostWasteIssue and DashboardScreen must clarify overlapping KPI semantics
 const tableSrc = fs.readFileSync(path.join(frontendRoot, "src", "components", "ResourceTable.jsx"), "utf8");
 assert.ok(

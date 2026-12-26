@@ -269,9 +269,23 @@ def build_cloudtrail_account_advisories(
     ct_statuses = [s for s in (scanner_statuses or []) if s.get("key") == "cloudtrail_trails"]
     ct_completed = [s for s in ct_statuses if s.get("status") == "COMPLETED"]
     ct_failed = [s for s in ct_statuses if s.get("status") != "COMPLETED"]
-    ct_all_ok = bool(ct_statuses) and len(ct_failed) == 0
+    target_region_list = [r for r in (target_regions or []) if isinstance(r, str) and r.strip()]
+    target_region_set = set(target_region_list)
+    completed_region_set = {
+        s.get("region")
+        for s in ct_completed
+        if isinstance(s.get("region"), str) and s.get("region").strip()
+    }
+    checked_target_regions = sorted(target_region_set & completed_region_set)
+    missing_target_regions = sorted(target_region_set - completed_region_set)
+    ct_all_ok = (
+        bool(target_region_set)
+        and bool(ct_statuses)
+        and len(ct_failed) == 0
+        and len(missing_target_regions) == 0
+    )
     discovery_complete = (region_discovery or {}).get("status") == "COMPLETE"
-    total_regions = len(target_regions or [])
+    total_regions = len(target_region_list)
 
     if scan_all_regions and discovery_complete and ct_all_ok:
         return [{
@@ -304,9 +318,10 @@ def build_cloudtrail_account_advisories(
         }]
 
     if not scan_all_regions:
-        checked_regions = sorted({s.get("region") for s in ct_completed if s.get("region")})
-        failed_regions = sorted({s.get("region") for s in ct_failed if s.get("region")})
-        if len(ct_completed) == 0:
+        failed_or_missing_regions = sorted(
+            {s.get("region") for s in ct_failed if s.get("region")} | set(missing_target_regions)
+        )
+        if len(checked_target_regions) == 0:
             return [{
                 "rule_id": "CT-000",
                 "severity": "INFO",
@@ -319,9 +334,9 @@ def build_cloudtrail_account_advisories(
                     "selected-region nor account-wide CloudTrail status could be established."
                 ),
                 "evidence": {
-                    "SelectedRegions": ", ".join(target_regions or []),
+                    "SelectedRegions": ", ".join(target_region_list),
                     "RegionsChecked": "0",
-                    "RegionsFailed": str(len(failed_regions) or total_regions),
+                    "RegionsFailed": str(len(failed_or_missing_regions) or total_regions),
                     "Scope": "Selected regions only (--regions)",
                 },
                 "fix": "Inspect Scan Coverage for the failing selected region(s) and re-run `aws-clarity scan` once connectivity or permissions are restored.",
@@ -334,7 +349,7 @@ def build_cloudtrail_account_advisories(
             "category": "Security Risk",
             "service": "CloudTrail",
             "title": (
-                f"No CloudTrail trail found in selected region(s) ({len(ct_completed)} of {total_regions} checked); "
+                f"No CloudTrail trail found in selected region(s) ({len(checked_target_regions)} of {total_regions} checked); "
                 "account-wide status not established"
             ),
             "why": (
@@ -344,9 +359,9 @@ def build_cloudtrail_account_advisories(
                 "remains unconfirmed."
             ),
             "evidence": {
-                "SelectedRegions": ", ".join(target_regions or []),
-                "RegionsChecked": ", ".join(checked_regions) if checked_regions else str(len(ct_completed)),
-                "RegionsFailed": ", ".join(failed_regions) if failed_regions else "None",
+                "SelectedRegions": ", ".join(target_region_list),
+                "RegionsChecked": ", ".join(checked_target_regions),
+                "RegionsFailed": ", ".join(failed_or_missing_regions) if failed_or_missing_regions else "None",
                 "TrailsFound": "0",
                 "Scope": "Selected regions only (DescribeTrails includeShadowTrails=True)",
             },
@@ -358,9 +373,11 @@ def build_cloudtrail_account_advisories(
             "verify": "Re-run an all-regions scan or confirm your trail configuration in the AWS CloudTrail console.",
         }]
 
-    # All-regions scan with incomplete CloudTrail discovery
-    failed_regions = sorted({s.get("region") for s in ct_failed if s.get("region")})
-    if len(ct_completed) == 0:
+    # All-regions scan with incomplete CloudTrail discovery (including any missing region status)
+    unchecked_regions = sorted(
+        {s.get("region") for s in ct_failed if s.get("region")} | set(missing_target_regions)
+    )
+    if len(checked_target_regions) == 0 or total_regions == 0:
         return [{
             "rule_id": "CT-000",
             "severity": "INFO",
@@ -369,7 +386,7 @@ def build_cloudtrail_account_advisories(
             "service": "CloudTrail",
             "title": f"CloudTrail status could not be established (0 of {total_regions} regions checked)",
             "why": (
-                "CloudTrail discovery failed or timed out in every target region, so account-wide "
+                "CloudTrail discovery failed, timed out, or had no accounted-for target regions, so account-wide "
                 "CloudTrail status could not be established from available evidence."
             ),
             "evidence": {
@@ -389,7 +406,7 @@ def build_cloudtrail_account_advisories(
         "category": "Security Risk",
         "service": "CloudTrail",
         "title": (
-            f"No CloudTrail trail found in {len(ct_completed)} of {total_regions} checked regions; "
+            f"No CloudTrail trail found in {len(checked_target_regions)} of {total_regions} checked regions; "
             "account-wide status unconfirmed"
         ),
         "why": (
@@ -399,9 +416,9 @@ def build_cloudtrail_account_advisories(
             "and account-wide CloudTrail status remains unconfirmed."
         ),
         "evidence": {
-            "RegionsChecked": str(len(ct_completed)),
-            "RegionsUnchecked": str(max(len(failed_regions), total_regions - len(ct_completed))),
-            "UncheckedRegions": ", ".join(failed_regions) if failed_regions else "Region discovery incomplete",
+            "RegionsChecked": str(len(checked_target_regions)),
+            "RegionsUnchecked": str(max(len(unchecked_regions), total_regions - len(checked_target_regions))),
+            "UncheckedRegions": ", ".join(unchecked_regions) if unchecked_regions else "Region discovery incomplete",
             "TrailsFound": "0",
             "Scope": "Partial region coverage (DescribeTrails includeShadowTrails=True)",
         },
@@ -984,6 +1001,8 @@ def _resolve_check_failure_permission(
         return None
     if rule_id == "IAM-009" and "getloginprofile" in (reason or "").lower():
         return "iam:GetLoginProfile"
+    if rule_id == "CT-001":
+        return "cloudtrail:GetTrailStatus"
     return SCANNER_METADATA.get(resource_key, {}).get("permission") or None
 
 
@@ -1147,6 +1166,8 @@ def _scan_region_batch_local(
     executor = concurrent.futures.ThreadPoolExecutor(max_workers=max_workers)
     future_to_task = {}
     any_timed_out = False
+    completed_cleanly = False
+    deadline_at = started + deadline_s
 
     try:
         def _record_connectivity_failure(key: str, reg: str, detail_msg: str) -> None:
@@ -1178,6 +1199,7 @@ def _scan_region_batch_local(
             reachable_region_keys: dict[str, list[str]] = {}
             probe_executor = concurrent.futures.ThreadPoolExecutor(max_workers=probe_workers)
             probe_timed_out = False
+            probe_completed_cleanly = False
             try:
                 probe_futs = {
                     probe_executor.submit(_probe_region_endpoint, region, probe_timeout_s): region
@@ -1188,7 +1210,7 @@ def _scan_region_batch_local(
                 # while remaining strictly bounded by the overall scan deadline.
                 probe_wait_budget = min(
                     max(0.5, probe_timeout_s * probe_waves + 1.0),
-                    max(0.5, (started + deadline_s) - time.monotonic()),
+                    max(0.5, deadline_at - time.monotonic()),
                 )
                 try:
                     for pfut in concurrent.futures.as_completed(probe_futs, timeout=probe_wait_budget):
@@ -1215,8 +1237,12 @@ def _scan_region_batch_local(
                     ec2_failed_regions[region] = (
                         f"AWS regional endpoint ec2.{region}.amazonaws.com probe timed out after {probe_timeout_s:.1f}s"
                     )
+                probe_completed_cleanly = not probe_timed_out
             finally:
-                probe_executor.shutdown(wait=not probe_timed_out, cancel_futures=probe_timed_out)
+                probe_executor.shutdown(
+                    wait=probe_completed_cleanly,
+                    cancel_futures=not probe_completed_cleanly,
+                )
 
             for r in regions:
                 if r in reachable_region_keys:
@@ -1256,6 +1282,7 @@ def _scan_region_batch_local(
                         )
                         fb_executor = concurrent.futures.ThreadPoolExecutor(max_workers=fallback_workers)
                         fb_timed_out = False
+                        fb_completed_cleanly = False
                         fb_reachable_keys: dict[str, list[str]] = {}
                         try:
                             fb_futs = {
@@ -1302,8 +1329,12 @@ def _scan_region_batch_local(
                                 )
                                 for key in keys_for_prefix:
                                     _record_connectivity_failure(key, region, detail)
+                            fb_completed_cleanly = not fb_timed_out
                         finally:
-                            fb_executor.shutdown(wait=not fb_timed_out, cancel_futures=fb_timed_out)
+                            fb_executor.shutdown(
+                                wait=fb_completed_cleanly,
+                                cancel_futures=not fb_completed_cleanly,
+                            )
 
                         for r in regions:
                             if r in fb_reachable_keys:
@@ -1324,6 +1355,8 @@ def _scan_region_batch_local(
         def _fill_workers() -> None:
             nonlocal rr_cursor
             while len(in_flight) < max_workers:
+                if time.monotonic() >= deadline_at:
+                    return
                 candidates = [r for r in region_order if pending_by_region.get(r)]
                 if not candidates:
                     return
@@ -1413,7 +1446,6 @@ def _scan_region_batch_local(
                 })
 
         _fill_workers()
-        deadline_at = started + deadline_s
         while in_flight:
             remaining = deadline_at - time.monotonic()
             if remaining <= 0:
@@ -1459,8 +1491,9 @@ def _scan_region_batch_local(
             for key in pending_by_region.get(region, []):
                 any_timed_out = True
                 _record_timeout(key, region)
+        completed_cleanly = not any_timed_out
     finally:
-        executor.shutdown(wait=not any_timed_out, cancel_futures=any_timed_out)
+        executor.shutdown(wait=completed_cleanly, cancel_futures=not completed_cleanly)
 
     return resources, scanner_statuses, coverage_failures
 
@@ -1730,6 +1763,13 @@ def run_scan(
     for key in list(resources.keys()):
         resources[key] = _deduplicate_resources(resources[key])
 
+    cloudtrail.resolve_shadow_trail_statuses(
+        session,
+        resources.get("cloudtrail_trails", []),
+        target_regions=target_regions,
+        scan_all_regions=scan_all_regions,
+    )
+
     # Run deterministic rule evaluation
     resources = evaluate(session, resources, account_id=account_id, scanner_statuses=scanner_statuses)
 
@@ -1743,10 +1783,11 @@ def run_scan(
     # Record per-resource check failures into coverage_failures (keeping coverage separate from security severity)
     for r in all_resources:
         resource_key = next((k for k, v in resources.items() if isinstance(v, list) and r in v), "")
+        error_regions = r.pop("assessment_error_regions", None) or {}
         for chk in (r.get("assessment") or {}).get("checks", []):
             if chk.get("status") == "CHECK_FAILED":
                 chk_reason = chk.get("reason", "Check could not complete")
-                chk_region = r.get("region", "global")
+                chk_region = error_regions.get(chk.get("rule_id")) or r.get("region", "global")
                 coverage_failures.append({
                     "service": r.get("service", ""),
                     "label": f"{r.get('name')} ({chk.get('rule_id')})",
@@ -1804,7 +1845,7 @@ def run_scan(
             if i.get("severity") != "INFO"
             and (
                 i.get("category") in ("Potential Cost Waste", "Cost Risk", "Unused")
-                or i.get("severity") == "UNUSED"
+                or (not i.get("category") and i.get("severity") == "UNUSED")
             )
         ),
         "health_score_available": not is_incomplete,
