@@ -43,6 +43,13 @@ export function normalizeCategory(category, severity) {
   return "Operational Concern";
 }
 
+export function isActionableCostWasteIssue(issue) {
+  if (!issue || typeof issue !== "object") return false;
+  const sev = issue.severity || "";
+  if (sev === "INFO") return false;
+  return normalizeCategory(issue.category, sev) === "Potential Cost Waste";
+}
+
 export function computeScore(allResources = [], isIncompleteCoverage = false, accountAdvisories = []) {
   let critical = 0;
   let warning = 0;
@@ -88,11 +95,14 @@ export function computeScore(allResources = [], isIncompleteCoverage = false, ac
       }
 
       const cat = normalizeCategory(issue.category, sev);
-      if (cat === "Security Risk") securityRisks++;
-      else if (cat === "Potential Cost Waste") {
+      if (cat === "Security Risk") {
+        if (sev !== "INFO") securityRisks++;
+      } else if (isActionableCostWasteIssue(issue)) {
         potentialCostWaste++;
         hasCost = true;
-      } else operationalConcerns++;
+      } else if (sev !== "INFO") {
+        operationalConcerns++;
+      }
     }
 
     if (hasCrit) criticalResources++;
@@ -113,9 +123,13 @@ export function computeScore(allResources = [], isIncompleteCoverage = false, ac
     }
 
     const cat = normalizeCategory(adv?.category, sev);
-    if (cat === "Security Risk") securityRisks++;
-    else if (cat === "Potential Cost Waste") potentialCostWaste++;
-    else operationalConcerns++;
+    if (cat === "Security Risk") {
+      if (sev !== "INFO") securityRisks++;
+    } else if (isActionableCostWasteIssue(adv)) {
+      potentialCostWaste++;
+    } else if (sev !== "INFO") {
+      operationalConcerns++;
+    }
   }
 
   const totalFindings = critical + warning + unused;

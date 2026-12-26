@@ -389,10 +389,14 @@ class TestPhase2RepresentativeAccountMatrix(unittest.TestCase):
         self.assertTrue(report["account_advisories"][0].get("impact"))
         self.assertEqual(report["summary"]["finding_counts"]["critical"], 1)
 
-        # Partial user-selected region scan -> MUST NOT falsely emit account-wide CT-000
+        # Partial user-selected region scan -> MUST NOT falsely emit CRITICAL account-wide CT-000;
+        # instead emits a non-penalizing scoped INFO advisory stating only selected regions were scanned.
         report_partial = local_engine.run_local_scan(sess, regions=["eu-west-1"], include_s3_checks=False)
         self.assertEqual(report_partial["status"], "COMPLETE")
-        self.assertEqual(report_partial["account_advisories"], [])
+        self.assertEqual(report_partial["summary"]["finding_counts"]["critical"], 0)
+        self.assertEqual(len(report_partial["account_advisories"]), 1)
+        self.assertEqual(report_partial["account_advisories"][0]["severity"], "INFO")
+        self.assertEqual(report_partial["account_advisories"][0]["advisory_status"], "SELECTED_REGIONS_ONLY")
 
     def test_02_small_personal_account(self):
         sess, clients = _make_empty_session(regions=("us-east-1",))
@@ -497,8 +501,12 @@ class TestPhase2RepresentativeAccountMatrix(unittest.TestCase):
         self.assertFalse(report["summary"]["health_score_available"])
         self.assertEqual(report["coverage"]["regions_failed"], ["me-south-1"])
         self.assertEqual(report["coverage"]["regions_succeeded"], ["us-east-1"])
-        # Because me-south-1 failed CloudTrail, CT-000 must NOT falsely fire
-        self.assertEqual(report["account_advisories"], [])
+        # Because me-south-1 failed CloudTrail, CT-000 must NOT emit CRITICAL account-wide absence;
+        # instead it emits a non-penalizing INFO incomplete-discovery advisory.
+        self.assertEqual(report["summary"]["finding_counts"]["critical"], 0)
+        self.assertEqual(len(report["account_advisories"]), 1)
+        self.assertEqual(report["account_advisories"][0]["severity"], "INFO")
+        self.assertEqual(report["account_advisories"][0]["advisory_status"], "INCOMPLETE_DISCOVERY")
 
     def test_08_optional_s3_enabled_and_disabled(self):
         sess, clients = _make_empty_session(regions=("us-east-1",))

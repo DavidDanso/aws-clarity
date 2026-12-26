@@ -1,4 +1,4 @@
-import { SERVICE_COVERAGE_MATRIX, SUPPORTED_SERVICES } from "./constants.js";
+import { RESOURCE_SERVICE_MAP, SERVICE_COVERAGE_MATRIX, SUPPORTED_SERVICES } from "./constants.js";
 
 const ALLOWED_SERVICE_STATUSES = new Set(["COMPLETE", "INCOMPLETE", "SKIPPED_OPTIONAL"]);
 const CANONICAL_SERVICES = SERVICE_COVERAGE_MATRIX.map((entry) => entry.service);
@@ -13,6 +13,8 @@ function isPlainObject(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
+const TIME_BUDGET_PATTERN =
+  /(collector exceeded scan time budget|scan deadline reached|time budget exceeded)/i;
 const ENDPOINT_CONNECTIVITY_PATTERN =
   /(endpoint connectivity could not be established|could not connect to the endpoint url|connect timeout on endpoint url|read timeout on endpoint url|endpointconnectionerror|connecttimeouterror|readtimeouterror|regional endpoint .* unreachable|connect timed out|read timed out|probe timed out|dns resolution (failed|timed out)|https proxy .* unreachable|connection refused|connection reset|network is unreachable|name or service not known|nodename nor servname)/i;
 const PERMISSION_DENIED_PATTERN =
@@ -43,6 +45,10 @@ function isVpcUpstreamCollectorFailure(failure) {
  */
 export function classifyCoverageFailure(failure) {
   const reason = typeof failure?.reason === "string" ? failure.reason : "";
+  const explicitCategory = typeof failure?.category === "string" ? failure.category : "";
+  if (explicitCategory === "TIME_BUDGET_EXCEEDED" || TIME_BUDGET_PATTERN.test(reason)) {
+    return "TIME_BUDGET_EXCEEDED";
+  }
   if (PERMISSION_DENIED_PATTERN.test(reason)) {
     return "PERMISSION_DENIED";
   }
@@ -56,13 +62,14 @@ export function classifyCoverageFailure(failure) {
 }
 
 /**
- * Group regional endpoint connectivity failures by region (so 1 unreachable region
- * does not display as 14 separate IAM permission failures) while keeping permission
- * and service-specific errors individually inspectable.
+ * Group regional endpoint connectivity failures and scan time-budget expirations by region
+ * (so 1 unreachable or timed-out region does not display as 14 separate IAM permission
+ * failures) while keeping permission, throttling, and service-specific errors individually inspectable.
  */
 export function groupCoverageFailures(failures = []) {
   const validFailures = (Array.isArray(failures) ? failures : []).filter(isPlainObject);
   const byRegion = new Map();
+  const timeBudgetByRegion = new Map();
   const nonConnectivityFailures = [];
 
   // Pre-index same-region EC2/RDS upstream collector failures so legacy reports
@@ -81,11 +88,14 @@ export function groupCoverageFailures(failures = []) {
     });
   }
 
-  const addRegionalConnectivity = (region, failure, category, { isDerivedCheck = false } = {}) => {
-    if (!byRegion.has(region)) {
+  const addRegionalGroup = (targetMap, region, failure, category, { isDerivedCheck = false } = {}) => {
+    if (!targetMap.has(region)) {
       const initialReason =
-        failure.reason || `Region ${region}: endpoint connectivity could not be established.`;
-      byRegion.set(region, {
+        failure.reason ||
+        (category === "TIME_BUDGET_EXCEEDED"
+          ? "Collector exceeded scan time budget"
+          : `Region ${region}: endpoint connectivity could not be established.`);
+      targetMap.set(region, {
         region,
         category,
         reason: initialReason,
@@ -96,7 +106,7 @@ export function groupCoverageFailures(failures = []) {
         blockedCheckCount: 0,
       });
     }
-    const grp = byRegion.get(region);
+    const grp = targetMap.get(region);
     if (isDerivedCheck) {
       grp.blockedCheckCount += 1;
     } else {
@@ -124,6 +134,7 @@ export function groupCoverageFailures(failures = []) {
       if (category === "COLLECTION_ERROR" && upstream.length > 0) {
         const deniedUpstream = upstream.filter((u) => u.category === "PERMISSION_DENIED");
         const allConnectivity = upstream.every((u) => u.category === "ENDPOINT_UNREACHABLE");
+        const allTimeBudget = upstream.every((u) => u.category === "TIME_BUDGET_EXCEEDED");
         if (deniedUpstream.length > 0) {
           category = "PERMISSION_DENIED";
           const actualPerms = [
@@ -139,6 +150,12 @@ export function groupCoverageFailures(failures = []) {
           };
         } else if (allConnectivity) {
           category = "ENDPOINT_UNREACHABLE";
+          normalizedFailure = {
+            ...failure,
+            required_permission: null,
+          };
+        } else if (allTimeBudget) {
+          category = "TIME_BUDGET_EXCEEDED";
           normalizedFailure = {
             ...failure,
             required_permission: null,
@@ -160,7 +177,11 @@ export function groupCoverageFailures(failures = []) {
     }
 
     if (category === "ENDPOINT_UNREACHABLE" && region && region !== "global") {
-      addRegionalConnectivity(region, normalizedFailure, category, { isDerivedCheck: vpcDepFailure });
+      addRegionalGroup(byRegion, region, normalizedFailure, category, { isDerivedCheck: vpcDepFailure });
+    } else if (category === "TIME_BUDGET_EXCEEDED") {
+      addRegionalGroup(timeBudgetByRegion, region || "global", normalizedFailure, category, {
+        isDerivedCheck: vpcDepFailure,
+      });
     } else {
       nonConnectivityFailures.push({ ...normalizedFailure, category });
     }
@@ -168,6 +189,7 @@ export function groupCoverageFailures(failures = []) {
 
   return {
     regionalConnectivityFailures: Array.from(byRegion.values()),
+    timeBudgetFailures: Array.from(timeBudgetByRegion.values()),
     nonConnectivityFailures,
   };
 }
@@ -475,13 +497,65 @@ export function summarizeCoverage(scanResults = {}, evaluatedChecks = [], allRes
       validSkippedOptionalServices.includes(item.service)
   );
 
+  const safeResources = Array.isArray(allResources) ? allResources : [];
+  const incompleteServicesFromResources = new Set();
+  const unverifiedChecksByService = new Map();
+  const unverifiedChecks = [];
+
+  for (const r of safeResources) {
+    const rService = r?.service || RESOURCE_SERVICE_MAP[r?.type] || "";
+    const checksList = Array.isArray(r?.assessment?.checks) ? r.assessment.checks : [];
+    let hasUnverifiedCheck = false;
+    for (const chk of checksList) {
+      if (chk?.status === "UNVERIFIED") {
+        hasUnverifiedCheck = true;
+        if (rService) {
+          unverifiedChecksByService.set(rService, (unverifiedChecksByService.get(rService) || 0) + 1);
+        }
+        unverifiedChecks.push({
+          service: rService || "Unknown",
+          ruleId: chk.rule_id || "",
+          resourceId: r?.id || "",
+          resourceName: r?.name || r?.id || "",
+          region: r?.region || "global",
+          reason:
+            (typeof chk.reason === "string" && chk.reason.trim()) ||
+            "Check could not be verified within the selected scan scope.",
+        });
+      }
+    }
+    if (r?.status === "INCOMPLETE" || r?.assessment?.status === "INCOMPLETE" || hasUnverifiedCheck) {
+      if (rService) incompleteServicesFromResources.add(rService);
+    }
+  }
+
+  // Ensure a service with an INCOMPLETE or UNVERIFIED resource assessment never displays as COMPLETE
+  const effectiveServiceRows = serviceRows.map((row) => {
+    const unvCount = unverifiedChecksByService.get(row.service) || 0;
+    const hasIncompleteResource = incompleteServicesFromResources.has(row.service);
+    if (row.status === "COMPLETE" && hasIncompleteResource) {
+      return {
+        ...row,
+        status: "INCOMPLETE",
+        ...(unvCount > 0 ? { unverified_check_count: unvCount } : {}),
+      };
+    }
+    if (unvCount > 0) {
+      return {
+        ...row,
+        unverified_check_count: unvCount,
+      };
+    }
+    return row;
+  });
+
   // Denominator is ALWAYS anchored to the canonical supported-service catalogue (10)
   const servicesSupportedTotal = SERVICE_COVERAGE_MATRIX.length;
   const servicesSkippedCount = validSkippedOptionalServices.length;
   const servicesTargetCount = Math.max(0, servicesSupportedTotal - servicesSkippedCount);
-  const servicesCompleteCount = serviceRows.filter((s) => s.status === "COMPLETE").length;
-  const servicesFailedCount = serviceRows.filter((s) => s.status === "INCOMPLETE").length;
-  const servicesUnknownCount = serviceRows.filter((s) => s.status === "UNKNOWN").length;
+  const servicesCompleteCount = effectiveServiceRows.filter((s) => s.status === "COMPLETE").length;
+  const servicesFailedCount = effectiveServiceRows.filter((s) => s.status === "INCOMPLETE").length;
+  const servicesUnknownCount = effectiveServiceRows.filter((s) => s.status === "UNKNOWN").length;
 
   const regionsScanned = Array.isArray(coverage.regions_scanned)
     ? coverage.regions_scanned.filter((r) => typeof r === "string" && r.trim())
@@ -501,7 +575,6 @@ export function summarizeCoverage(scanResults = {}, evaluatedChecks = [], allRes
     ? coverage.regions_succeeded.filter((r) => typeof r === "string" && r.trim())
     : regionsScanned.filter((r) => !regionsFailed.includes(r));
 
-  const safeResources = Array.isArray(allResources) ? allResources : [];
   const incompleteResourceCount = safeResources.filter(
     (r) => r?.status === "INCOMPLETE" || r?.assessment?.status === "INCOMPLETE"
   ).length;
@@ -515,7 +588,8 @@ export function summarizeCoverage(scanResults = {}, evaluatedChecks = [], allRes
     failures.length > 0 ||
     servicesFailedCount > 0 ||
     servicesUnknownCount > 0 ||
-    incompleteResourceCount > 0;
+    incompleteResourceCount > 0 ||
+    unverifiedChecks.length > 0;
 
   const coverageStatusLabel = coverageMetadataMissing
     ? "UNKNOWN"
@@ -523,11 +597,11 @@ export function summarizeCoverage(scanResults = {}, evaluatedChecks = [], allRes
     ? "INCOMPLETE"
     : "COMPLETE";
 
-  // Rule evaluation counts: rules belonging to UNKNOWN services cannot count as evaluated
+  // Rule evaluation counts: rules belonging to UNKNOWN services or marked UNVERIFIED cannot count as evaluated
   const safeChecks = Array.isArray(evaluatedChecks) ? evaluatedChecks : [];
   const rulesAvailable = safeChecks.length;
   const unknownServiceSet = new Set(
-    serviceRows.filter((s) => s.status === "UNKNOWN").map((s) => s.service)
+    effectiveServiceRows.filter((s) => s.status === "UNKNOWN").map((s) => s.service)
   );
   const skippedServiceSet = new Set(validSkippedOptionalServices);
   const rulesCanVerifyEvaluated = !coverageMetadataMissing;
@@ -536,18 +610,22 @@ export function summarizeCoverage(scanResults = {}, evaluatedChecks = [], allRes
   let rulesSkippedOptional = 0;
   let rulesFailed = 0;
   let rulesUnverified = 0;
+  let rulesNotApplicable = 0;
 
   if (rulesCanVerifyEvaluated) {
     for (const check of safeChecks) {
       const evalStatus = check?.eval?.status;
       if (skippedServiceSet.has(check?.service) || evalStatus === "SKIPPED_OPTIONAL") {
         rulesSkippedOptional++;
-      } else if (unknownServiceSet.has(check?.service)) {
+      } else if (unknownServiceSet.has(check?.service) || evalStatus === "UNVERIFIED") {
         rulesUnverified++;
       } else if (evalStatus === "CHECK_FAILED") {
         rulesFailed++;
       } else {
         rulesEvaluated++;
+        if (evalStatus === "NOT_APPLICABLE") {
+          rulesNotApplicable++;
+        }
       }
     }
   } else {
@@ -572,8 +650,96 @@ export function summarizeCoverage(scanResults = {}, evaluatedChecks = [], allRes
         : `${servicesCompleteCount}/${servicesTargetCount} services complete`;
   }
 
-  const { regionalConnectivityFailures, nonConnectivityFailures } = groupCoverageFailures(failures);
+  const {
+    regionalConnectivityFailures,
+    timeBudgetFailures,
+    nonConnectivityFailures,
+  } = groupCoverageFailures(failures);
   const permissionFailures = nonConnectivityFailures.filter((f) => f.category === "PERMISSION_DENIED");
+  const throttlingFailures = nonConnectivityFailures.filter((f) => f.category === "THROTTLING_OR_TRANSIENT");
+  const otherCollectionFailures = nonConnectivityFailures.filter(
+    (f) => f.category !== "PERMISSION_DENIED" && f.category !== "THROTTLING_OR_TRANSIENT"
+  );
+
+  const formatListPreview = (items, limit = 4) => {
+    const uniq = Array.from(new Set(items.filter(Boolean)));
+    if (uniq.length <= limit) return uniq.join(", ");
+    return `${uniq.slice(0, limit).join(", ")} +${uniq.length - limit} more`;
+  };
+
+  const joinClauses = (parts) => {
+    if (parts.length === 0) return "";
+    if (parts.length === 1) return parts[0];
+    if (parts.length === 2) return `${parts[0]} and ${parts[1]}`;
+    return `${parts.slice(0, -1).join(", ")}, and ${parts[parts.length - 1]}`;
+  };
+
+  const incompleteReasonParts = [];
+  if (regionalConnectivityFailures.length > 0) {
+    const regNames = regionalConnectivityFailures.map((g) => g.region);
+    const n = regNames.length;
+    incompleteReasonParts.push(
+      `${n} region${n === 1 ? "" : "s"} couldn't be reached (${formatListPreview(regNames)})`
+    );
+  }
+  if (timeBudgetFailures.length > 0) {
+    const tbRegions = timeBudgetFailures.map((g) => g.region).filter((r) => r && r !== "global");
+    const n = tbRegions.length || timeBudgetFailures.length;
+    incompleteReasonParts.push(
+      tbRegions.length > 0
+        ? `${n} region${n === 1 ? "" : "s"} exceeded the scan time budget (${formatListPreview(tbRegions)})`
+        : `${n} collector${n === 1 ? "" : "s"} exceeded the scan time budget`
+    );
+  }
+  if (permissionFailures.length > 0) {
+    const permSummaries = permissionFailures.map((f) =>
+      f.required_permission ? `${f.service}: ${f.required_permission}` : f.service
+    );
+    const n = permissionFailures.length;
+    incompleteReasonParts.push(
+      `${n} missing IAM permission${n === 1 ? "" : "s"} (${formatListPreview(permSummaries, 3)})`
+    );
+  }
+  if (throttlingFailures.length > 0) {
+    const thrServices = throttlingFailures.map((f) => f.service);
+    const n = throttlingFailures.length;
+    incompleteReasonParts.push(
+      `${n} AWS throttling/transient error${n === 1 ? "" : "s"} (${formatListPreview(thrServices, 3)})`
+    );
+  }
+  if (otherCollectionFailures.length > 0) {
+    const otherServices = otherCollectionFailures.map((f) => f.service);
+    const n = otherCollectionFailures.length;
+    incompleteReasonParts.push(
+      `${n} collection error${n === 1 ? "" : "s"} (${formatListPreview(otherServices, 3)})`
+    );
+  }
+  if (unverifiedChecks.length > 0) {
+    const unvRules = unverifiedChecks.map((u) => `${u.service} ${u.ruleId}`.trim());
+    const n = unverifiedChecks.length;
+    incompleteReasonParts.push(
+      `${n} check${n === 1 ? "" : "s"} could not be verified within the selected scan scope (${formatListPreview(unvRules, 3)})`
+    );
+  }
+  if (incompleteReasonParts.length === 0 && incompleteResourceCount > 0) {
+    incompleteReasonParts.push(
+      `${incompleteResourceCount} incomplete resource check${incompleteResourceCount === 1 ? "" : "s"}`
+    );
+  }
+
+  let incompleteSummaryText = "";
+  if (coverageMetadataMissing) {
+    incompleteSummaryText =
+      "This report is missing per-service coverage metadata, so we withhold the numeric score rather than assuming complete coverage.";
+  } else if (coverageMetadataInconsistent) {
+    incompleteSummaryText = `This report's service coverage metadata is incomplete or inconsistent (${metadataIssues.length} issue${metadataIssues.length === 1 ? "" : "s"}), so we withhold the numeric score rather than assuming complete coverage.`;
+  } else if (incompleteReasonParts.length > 0) {
+    const joined = joinClauses(incompleteReasonParts);
+    incompleteSummaryText = `${joined.charAt(0).toUpperCase()}${joined.slice(1)}, so we withhold the numeric score rather than guessing.`;
+  } else if (isIncomplete) {
+    incompleteSummaryText =
+      "Some checks couldn't finish, so we withhold the numeric score rather than guessing.";
+  }
 
   let rulesSummaryText;
   if (!rulesCanVerifyEvaluated) {
@@ -581,11 +747,29 @@ export function summarizeCoverage(scanResults = {}, evaluatedChecks = [], allRes
   } else {
     const qualifiers = [];
     if (rulesFailed > 0) {
-      if (regionalConnectivityFailures.length > 0 && nonConnectivityFailures.length === 0) {
+      const ruleCauseParts = [];
+      if (regionalConnectivityFailures.length > 0) {
         const regCount = regionalConnectivityFailures.length;
-        qualifiers.push(
-          `${rulesFailed} not fully verified — ${regCount} region${regCount === 1 ? "" : "s"} unreachable`
-        );
+        ruleCauseParts.push(`${regCount} region${regCount === 1 ? "" : "s"} unreachable`);
+      }
+      if (timeBudgetFailures.length > 0) {
+        const tbCount = timeBudgetFailures.length;
+        ruleCauseParts.push(`${tbCount} region${tbCount === 1 ? "" : "s"} timed out`);
+      }
+      if (permissionFailures.length > 0) {
+        const pCount = permissionFailures.length;
+        ruleCauseParts.push(`${pCount} missing permission${pCount === 1 ? "" : "s"}`);
+      }
+      if (throttlingFailures.length > 0) {
+        const tCount = throttlingFailures.length;
+        ruleCauseParts.push(`${tCount} throttled`);
+      }
+      if (otherCollectionFailures.length > 0) {
+        const oCount = otherCollectionFailures.length;
+        ruleCauseParts.push(`${oCount} collection error${oCount === 1 ? "" : "s"}`);
+      }
+      if (ruleCauseParts.length > 0) {
+        qualifiers.push(`${rulesFailed} not fully verified — ${ruleCauseParts.join(", ")}`);
       } else if (regionsFailed.length > 0) {
         const regCount = regionsFailed.length;
         qualifiers.push(
@@ -610,8 +794,13 @@ export function summarizeCoverage(scanResults = {}, evaluatedChecks = [], allRes
     coverage,
     failures,
     regionalConnectivityFailures,
+    timeBudgetFailures,
     nonConnectivityFailures,
     permissionFailures,
+    throttlingFailures,
+    otherCollectionFailures,
+    incompleteReasonParts,
+    incompleteSummaryText,
     scannerStatuses,
     hasServiceSummary: !coverageMetadataMissing,
     coverageMetadataMissing,
@@ -624,7 +813,8 @@ export function summarizeCoverage(scanResults = {}, evaluatedChecks = [], allRes
     malformedEntriesCount,
     invalidStatusServices,
     conflictingSkippedServices,
-    serviceRows,
+    serviceRows: effectiveServiceRows,
+    unverifiedChecks,
     servicesSupportedTotal,
     servicesTargetCount,
     servicesCompleteCount,
@@ -641,6 +831,7 @@ export function summarizeCoverage(scanResults = {}, evaluatedChecks = [], allRes
     coverageStatusLabel,
     rulesAvailable,
     rulesEvaluated,
+    rulesNotApplicable,
     rulesSkippedOptional,
     rulesFailed,
     rulesNotFullyVerified: rulesFailed,

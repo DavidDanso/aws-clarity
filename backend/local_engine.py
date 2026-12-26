@@ -56,9 +56,12 @@ from lambda_handler import (
     _resolve_check_failure_permission,
     _scan_region_batch_local,
     _scanner_status_entry,
+    build_cloudtrail_account_advisories,
+    classify_coverage_failure,
     discover_enabled_regions,
+    summarize_coverage_failures,
 )
-from scanner import iam, s3
+from scanner import cloudtrail, iam, s3
 from scanner.misconfig import SERVICE_COVERAGE_MATRIX, evaluate, get_rules_catalog
 from utils import (
     CachedSession,
@@ -76,6 +79,22 @@ LOCAL_BOTO_CONFIG = Config(
     max_pool_connections=32,
     retries={"max_attempts": 2, "mode": "standard"},
 )
+
+# Bounded regional/probe worker concurrency for local scans (reduces DNS/TLS burst pressure)
+LOCAL_REGIONAL_MAX_WORKERS = 12
+LOCAL_SCAN_DEADLINE_MIN_S = 90.0
+LOCAL_SCAN_DEADLINE_MAX_S = 180.0
+
+
+def compute_local_scan_deadline(region_count: int) -> float:
+    """Compute deterministic region-scaled local scan deadline in seconds.
+
+    Formula: max(90, min(180, 30 + 4.5 * N)), rounded consistently to 1 decimal place.
+    """
+    n = max(0, int(region_count))
+    scaled = 30.0 + (4.5 * n)
+    bounded = max(LOCAL_SCAN_DEADLINE_MIN_S, min(LOCAL_SCAN_DEADLINE_MAX_S, scaled))
+    return round(bounded, 1)
 
 REPORT_SCHEMA_VERSION = "aws-clarity-report/v1"
 CLI_VERSION = "1.1.7"
@@ -1260,7 +1279,7 @@ def run_local_scan(
     regions=None,
     include_s3_checks: bool = False,
     confirm_s3_request_costs: bool = False,
-    deadline_s: float = 90.0,
+    deadline_s: float | None = None,
     allow_root: bool = False,
     progress_callback=None,
 ) -> dict:
@@ -1340,7 +1359,14 @@ def run_local_scan(
             "required_permission": (
                 "ec2:DescribeRegions" if _is_authorization_denial_message(reg_reason) else None
             ),
+            "category": classify_coverage_failure(reg_reason, status="INCOMPLETE"),
         })
+
+    effective_deadline_s = (
+        compute_local_scan_deadline(len(target_regions))
+        if deadline_s is None
+        else float(deadline_s)
+    )
 
     region_preview = ", ".join(target_regions[:6]) + (
         f", +{len(target_regions) - 6} more" if len(target_regions) > 6 else ""
@@ -1394,14 +1420,16 @@ def run_local_scan(
             "opt_in_command": "aws-clarity scan --include-s3-checks --output aws-clarity-report.json",
         })
 
+    global_timed_out = False
+    global_completed_cleanly = False
     try:
         reg_res, reg_statuses, reg_failures = _scan_region_batch_local(
             cached,
             target_regions,
             is_real_boto_session=is_real_boto_session,
-            deadline_s=deadline_s,
+            deadline_s=effective_deadline_s,
             probe_timeout_s=4.0,
-            max_workers_cap=24,
+            max_workers_cap=LOCAL_REGIONAL_MAX_WORKERS,
         )
         for key, items in reg_res.items():
             if key in resources:
@@ -1410,7 +1438,7 @@ def run_local_scan(
         coverage_failures.extend(reg_failures)
 
         completed_globals = set()
-        remaining = max(5.0, (scan_started + deadline_s) - time.monotonic())
+        remaining = max(5.0, (scan_started + effective_deadline_s) - time.monotonic())
         try:
             for future in concurrent.futures.as_completed(global_futures.keys(), timeout=remaining):
                 completed_globals.add(future)
@@ -1432,6 +1460,7 @@ def run_local_scan(
                             "region": region,
                             "reason": reason,
                             "required_permission": req_perm,
+                            "category": classify_coverage_failure(reason, status="INCOMPLETE"),
                         })
                     else:
                         scanner_statuses.append(_scanner_status_entry(key, region, "COMPLETED", len(result)))
@@ -1456,6 +1485,7 @@ def run_local_scan(
                         "region": region,
                         "reason": reason,
                         "required_permission": req_perm,
+                        "category": classify_coverage_failure(reason, status=state),
                     })
                 except Exception as exc:
                     raw_msg = redact_credential_strings(str(exc))
@@ -1476,13 +1506,15 @@ def run_local_scan(
                         "region": region,
                         "reason": reason,
                         "required_permission": req_perm,
+                        "category": classify_coverage_failure(reason, status="FAILED"),
                     })
         except concurrent.futures.TimeoutError:
-            pass
+            global_timed_out = True
 
         for future, (key, region) in global_futures.items():
             if future in completed_globals:
                 continue
+            global_timed_out = True
             future.cancel()
             meta = SCANNER_METADATA[key]
             reason = "Collector exceeded scan time budget"
@@ -1495,12 +1527,24 @@ def run_local_scan(
                 "region": region,
                 "reason": reason,
                 "required_permission": None,
+                "category": "TIME_BUDGET_EXCEEDED",
             })
+        global_completed_cleanly = not global_timed_out
     finally:
-        global_executor.shutdown(wait=False, cancel_futures=True)
+        global_executor.shutdown(
+            wait=global_completed_cleanly,
+            cancel_futures=not global_completed_cleanly,
+        )
 
     for key in list(resources.keys()):
         resources[key] = _deduplicate_resources(resources[key])
+
+    cloudtrail.resolve_shadow_trail_statuses(
+        cached,
+        resources.get("cloudtrail_trails", []),
+        target_regions=target_regions,
+        scan_all_regions=scan_all_regions,
+    )
 
     for svc_entry in SERVICE_COVERAGE_MATRIX:
         svc_name = svc_entry["service"]
@@ -1559,10 +1603,11 @@ def run_local_scan(
 
     for r in all_resources:
         resource_key = next((k for k, v in resources.items() if isinstance(v, list) and r in v), "")
+        error_regions = r.pop("assessment_error_regions", None) or {}
         for chk in (r.get("assessment") or {}).get("checks", []):
             if chk.get("status") == "CHECK_FAILED":
                 chk_reason = chk.get("reason", "Check could not complete")
-                chk_region = r.get("region", "global")
+                chk_region = error_regions.get(chk.get("rule_id")) or r.get("region", "global")
                 coverage_failures.append({
                     "service": r.get("service", ""),
                     "label": f"{r.get('name')} ({chk.get('rule_id')})",
@@ -1576,47 +1621,16 @@ def run_local_scan(
                         scanner_statuses=scanner_statuses,
                         coverage_failures=coverage_failures,
                     ),
+                    "category": classify_coverage_failure(chk_reason, status="INCOMPLETE"),
                 })
 
-    ct_statuses = [s for s in scanner_statuses if s["key"] == "cloudtrail_trails"]
-    ct_all_ok = bool(ct_statuses) and all(s["status"] == "COMPLETED" for s in ct_statuses)
-    account_advisories = []
-    # Only emit account-wide CT-000 when all enabled regions were discovered & scanned cleanly.
-    # On user-selected partial region subsets, a multi-region trail may live in another HomeRegion.
-    if (
-        scan_all_regions
-        and region_discovery.get("status") == "COMPLETE"
-        and ct_all_ok
-        and len(resources.get("cloudtrail_trails", [])) == 0
-    ):
-        account_advisories.append({
-            "rule_id": "CT-000",
-            "severity": "CRITICAL",
-            "category": "Security Risk",
-            "service": "CloudTrail",
-            "title": "No CloudTrail trails configured in this AWS account",
-            "why": (
-                "Without an active multi-region CloudTrail trail, management API events older than 90 days are not "
-                "archived to S3 and unauthorized changes are difficult to investigate."
-            ),
-            "evidence": {
-                "RegionsChecked": str(len(target_regions)),
-                "TrailsFound": "0",
-                "Scope": "All enabled regions (DescribeTrails includeShadowTrails=False)",
-            },
-            "impact": (
-                "Your first trail delivering a copy of management events is free in CloudTrail (S3 bucket storage costs "
-                "still apply); additional management-event trails incur CloudTrail fees. Dependency check: if this is "
-                "an AWS Organizations member account covered by a management-account Organization trail or CloudTrail "
-                "Lake Event Data Store, confirm that coverage before creating a duplicate trail."
-            ),
-            "fix": (
-                "First verify whether an AWS Organizations trail or CloudTrail Lake Event Data Store already covers "
-                "this account. If not, open CloudTrail → Trails → Create trail, enable 'Apply trail to all regions', "
-                "and enable log file validation."
-            ),
-            "verify": "Re-run `aws-clarity scan` across all enabled regions and import the new report to confirm an active multi-region CloudTrail trail appears.",
-        })
+    account_advisories = build_cloudtrail_account_advisories(
+        resources.get("cloudtrail_trails", []),
+        scanner_statuses,
+        target_regions,
+        scan_all_regions=scan_all_regions,
+        region_discovery=region_discovery,
+    )
 
     coverage_failures.sort(
         key=lambda item: (
@@ -1651,13 +1665,25 @@ def run_local_scan(
         "healthy": sum(1 for r in all_resources if r.get("status") == "HEALTHY"),
         "incomplete_resources": sum(1 for r in all_resources if r.get("status") == "INCOMPLETE"),
         "security_risks": sum(1 for i in all_issues if i.get("category") == "Security Risk")
-        + sum(1 for a in account_advisories if a.get("category") == "Security Risk"),
+        + sum(
+            1
+            for a in account_advisories
+            if a.get("category") == "Security Risk" and a.get("severity") != "INFO"
+        ),
         "operational_concerns": sum(1 for i in all_issues if i.get("category") == "Operational Concern"),
-        "potential_cost_waste": sum(1 for i in all_issues if i.get("category") == "Potential Cost Waste"),
+        "potential_cost_waste": sum(
+            1
+            for i in all_issues
+            if i.get("severity") != "INFO" and i.get("category") == "Potential Cost Waste"
+        ),
         "cost_risk_findings": sum(
             1
             for i in all_issues
-            if i.get("category") in ("Potential Cost Waste", "Cost Risk", "Unused") or i.get("severity") == "UNUSED"
+            if i.get("severity") != "INFO"
+            and (
+                i.get("category") in ("Potential Cost Waste", "Cost Risk", "Unused")
+                or (not i.get("category") and i.get("severity") == "UNUSED")
+            )
         ),
         "health_score_available": not is_incomplete,
     }
@@ -1667,12 +1693,22 @@ def run_local_scan(
         svc_name = svc_entry["service"]
         keys = [rt["key"] for rt in svc_entry["resource_types"]]
         svc_statuses = [s for s in scanner_statuses if s["key"] in keys]
-        svc_resources_count = sum(len(resources.get(k, [])) for k in keys)
+        svc_resources = [r for k in keys for r in resources.get(k, [])]
+        svc_resources_count = len(svc_resources)
+        svc_has_incomplete_resource = any(
+            r.get("status") == "INCOMPLETE"
+            or (r.get("assessment") or {}).get("status") == "INCOMPLETE"
+            for r in svc_resources
+        )
         svc_failures = [f for f in coverage_failures if f.get("service") == svc_name]
 
         if svc_statuses and all(s["status"] == "SKIPPED_OPTIONAL" for s in svc_statuses):
             svc_state = "SKIPPED_OPTIONAL"
-        elif svc_failures or any(s["status"] not in ("COMPLETED", "SKIPPED_OPTIONAL") for s in svc_statuses):
+        elif (
+            svc_failures
+            or svc_has_incomplete_resource
+            or any(s["status"] not in ("COMPLETED", "SKIPPED_OPTIONAL") for s in svc_statuses)
+        ):
             svc_state = "INCOMPLETE"
         else:
             svc_state = "COMPLETE"
@@ -1717,6 +1753,7 @@ def run_local_scan(
         "resources_inspected": len(all_resources),
         "findings_detected": len(all_issues),
         "failures": coverage_failures,
+        "failure_summary": summarize_coverage_failures(coverage_failures),
         "unsupported_services": OUT_OF_SCOPE_DISCLOSURES,
         "scanner_statuses": scanner_statuses,
         "rules_catalog": get_rules_catalog(),

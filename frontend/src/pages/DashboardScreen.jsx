@@ -194,7 +194,6 @@ export default function DashboardScreen({
 
   const isIncompleteScan = coverageSummary.isIncomplete;
   const regionsScanned = coverageSummary.regionsScanned;
-  const regionsFailed = coverageSummary.regionsFailed;
   const regionsSucceededCount = coverageSummary.regionsSucceeded.length;
 
   const previousScanIncomplete =
@@ -411,39 +410,73 @@ export default function DashboardScreen({
 
           {scanResults && (
             <>
-              {/* Account-Wide Critical Advisory (e.g. CT-000 No CloudTrail) */}
+              {/* Account-Wide Advisories (e.g. CT-000 No CloudTrail / Incomplete CloudTrail Discovery) */}
               {accountAdvisories.length > 0 && (
                 <div className="space-y-2.5">
-                  {accountAdvisories.map((adv, idx) => (
-                    <details
-                      key={`${adv.rule_id}-${idx}`}
-                      className="clarity-disclosure rounded-xl border border-red-500/35 bg-red-950/20 px-4 py-3 text-xs"
-                    >
-                      <summary className="text-red-100 font-semibold">
-                        <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-red-500/15 text-red-300 border border-red-500/30 shrink-0">
-                          {adv.rule_id}
-                        </span>
-                        <span className="truncate">{adv.title}</span>
-                        <span className="ml-auto text-[11px] font-normal text-red-300/80 shrink-0">
-                          View fix
-                        </span>
-                      </summary>
-                      <div className="pt-3 pl-4 space-y-1.5 text-slate-300 leading-relaxed">
-                        <p>{adv.why}</p>
-                        {adv.impact && (
-                          <p className="text-amber-200/90">
-                            <strong className="text-amber-300">Impact &amp; Dependencies:</strong> {adv.impact}
-                          </p>
-                        )}
-                        <p className="text-teal-300">
-                          <strong className="text-teal-400">Fix:</strong> {adv.fix}
-                        </p>
-                        <p className="text-emerald-300/90">
-                          <strong className="text-emerald-400">Verify:</strong> {adv.verify}
-                        </p>
-                      </div>
-                    </details>
-                  ))}
+                  {accountAdvisories.map((adv, idx) => {
+                    const isCriticalAdv = adv.severity === "CRITICAL";
+                    const isWarningAdv = adv.severity === "WARNING";
+                    const boxClass = isCriticalAdv
+                      ? "border-red-500/35 bg-red-950/20"
+                      : isWarningAdv
+                      ? "border-amber-500/35 bg-amber-950/20"
+                      : "border-orange-500/35 bg-orange-950/20";
+                    const summaryClass = isCriticalAdv
+                      ? "text-red-100"
+                      : isWarningAdv
+                      ? "text-amber-100"
+                      : "text-orange-100";
+                    const badgeClass = isCriticalAdv
+                      ? "bg-red-500/15 text-red-300 border-red-500/30"
+                      : isWarningAdv
+                      ? "bg-amber-500/15 text-amber-300 border-amber-500/30"
+                      : "bg-orange-500/15 text-orange-200 border-orange-500/30";
+                    const actionClass = isCriticalAdv
+                      ? "text-red-300/80"
+                      : isWarningAdv
+                      ? "text-amber-300/80"
+                      : "text-orange-200/80";
+
+                    return (
+                      <details
+                        key={`${adv.rule_id}-${idx}`}
+                        className={`clarity-disclosure rounded-xl border px-4 py-3 text-xs ${boxClass}`}
+                      >
+                        <summary className={`${summaryClass} font-semibold`}>
+                          <span className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border shrink-0 ${badgeClass}`}>
+                            {adv.rule_id}
+                          </span>
+                          {!isCriticalAdv && adv.severity && (
+                            <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-slate-900/70 text-slate-300 border border-slate-700/70 shrink-0">
+                              {adv.severity}
+                            </span>
+                          )}
+                          <span className="truncate">{adv.title}</span>
+                          <span className={`ml-auto text-[11px] font-normal shrink-0 ${actionClass}`}>
+                            {isCriticalAdv ? "View fix" : "View details"}
+                          </span>
+                        </summary>
+                        <div className="pt-3 pl-4 space-y-1.5 text-slate-300 leading-relaxed">
+                          <p>{adv.why}</p>
+                          {adv.impact && (
+                            <p className="text-amber-200/90">
+                              <strong className="text-amber-300">Impact &amp; Dependencies:</strong> {adv.impact}
+                            </p>
+                          )}
+                          {adv.fix && (
+                            <p className="text-teal-300">
+                              <strong className="text-teal-400">Next step:</strong> {adv.fix}
+                            </p>
+                          )}
+                          {adv.verify && (
+                            <p className="text-emerald-300/90">
+                              <strong className="text-emerald-400">Verify:</strong> {adv.verify}
+                            </p>
+                          )}
+                        </div>
+                      </details>
+                    );
+                  })}
                 </div>
               )}
 
@@ -478,7 +511,7 @@ export default function DashboardScreen({
                         onClick={() => setScoreModalOpen(true)}
                         className="text-[11px] text-slate-300 hover:text-teal-300 transition-colors bg-transparent border-0 p-0 cursor-pointer"
                       >
-                        How this score is calculated (not a certification) →
+                        How health score &amp; severities work (not a certification) →
                       </button>
                     </div>
                   ) : (
@@ -495,83 +528,91 @@ export default function DashboardScreen({
                         </h2>
                       </div>
                       <p className="text-xs text-slate-300 leading-relaxed">
-                        {coverageSummary.coverageMetadataMissing
-                          ? "This report is missing per-service coverage metadata, so we withhold the numeric score rather than assuming complete coverage."
-                          : coverageSummary.coverageMetadataInconsistent
-                          ? `This report's service coverage metadata is incomplete or inconsistent (${coverageSummary.metadataIssues.length} issue${coverageSummary.metadataIssues.length === 1 ? "" : "s"}), so we withhold the numeric score rather than assuming complete coverage.`
-                          : regionsFailed.length > 0
-                          ? `${regionsFailed.length} region${regionsFailed.length === 1 ? "" : "s"} couldn't be reached (${regionsFailed.join(", ")}), so we withhold the numeric score rather than guessing.`
-                          : `${coverageFailures.length || coverageSummary.incompleteResourceCount || "Some"} check${(coverageFailures.length || coverageSummary.incompleteResourceCount) === 1 ? "" : "s"} couldn't finish, so we withhold the numeric score rather than guessing.`}
+                        {coverageSummary.incompleteSummaryText}
                       </p>
-                      <button
-                        type="button"
-                        onClick={() => setCoverageModalOpen(true)}
-                        className="text-xs font-semibold text-orange-300 hover:text-orange-200 underline underline-offset-2 bg-transparent border-0 p-0 cursor-pointer"
-                      >
-                        See incomplete regions &amp; details →
-                      </button>
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setCoverageModalOpen(true)}
+                          className="text-xs font-semibold text-orange-300 hover:text-orange-200 underline underline-offset-2 bg-transparent border-0 p-0 cursor-pointer"
+                        >
+                          See coverage &amp; failure details →
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setScoreModalOpen(true)}
+                          className="text-xs font-medium text-slate-300 hover:text-teal-300 underline underline-offset-2 bg-transparent border-0 p-0 cursor-pointer"
+                        >
+                          How health score &amp; severities work →
+                        </button>
+                      </div>
                     </div>
                   )}
 
                   {/* Right: 4 Clean Clickable Stat Tiles (explicit finding vs resource semantics) */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 w-full md:w-auto md:min-w-[430px]">
-                    <button
-                      type="button"
-                      onClick={() => jumpToInventory("CRITICAL")}
-                      className="rounded-xl border border-slate-800 hover:border-red-500/40 bg-slate-950/70 hover:bg-red-950/20 px-3.5 py-3 text-left transition-colors cursor-pointer"
-                    >
-                      <span className="text-xl sm:text-2xl font-bold tabular-nums text-red-400 block leading-none">
-                        {scoreData.critical}
-                      </span>
-                      <span className="text-[11px] font-medium text-slate-200 mt-1.5 block">Critical findings</span>
-                      <span className="text-[10px] text-slate-400 mt-0.5 block">
-                        {scoreData.criticalResources} resource{scoreData.criticalResources === 1 ? "" : "s"}
-                        {scoreData.criticalAdvisories > 0 ? ` + ${scoreData.criticalAdvisories} advisory` : ""}
-                      </span>
-                    </button>
+                  <div className="space-y-2 w-full md:w-auto md:min-w-[430px]">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => jumpToInventory("CRITICAL")}
+                        className="rounded-xl border border-slate-800 hover:border-red-500/40 bg-slate-950/70 hover:bg-red-950/20 px-3.5 py-3 text-left transition-colors cursor-pointer"
+                      >
+                        <span className="text-xl sm:text-2xl font-bold tabular-nums text-red-400 block leading-none">
+                          {scoreData.critical}
+                        </span>
+                        <span className="text-[11px] font-medium text-slate-200 mt-1.5 block">Critical findings</span>
+                        <span className="text-[10px] text-slate-400 mt-0.5 block">
+                          {scoreData.criticalResources} resource{scoreData.criticalResources === 1 ? "" : "s"}
+                          {scoreData.criticalAdvisories > 0 ? ` + ${scoreData.criticalAdvisories} advisory` : ""}
+                        </span>
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={() => jumpToInventory("WARNING")}
-                      className="rounded-xl border border-slate-800 hover:border-amber-500/40 bg-slate-950/70 hover:bg-amber-950/20 px-3.5 py-3 text-left transition-colors cursor-pointer"
-                    >
-                      <span className="text-xl sm:text-2xl font-bold tabular-nums text-amber-400 block leading-none">
-                        {scoreData.warning}
-                      </span>
-                      <span className="text-[11px] font-medium text-slate-200 mt-1.5 block">Warning findings</span>
-                      <span className="text-[10px] text-slate-400 mt-0.5 block">
-                        {scoreData.warningResources} resource{scoreData.warningResources === 1 ? "" : "s"}
-                        {scoreData.warningAdvisories > 0 ? ` + ${scoreData.warningAdvisories} advisory` : ""}
-                      </span>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => jumpToInventory("WARNING")}
+                        className="rounded-xl border border-slate-800 hover:border-amber-500/40 bg-slate-950/70 hover:bg-amber-950/20 px-3.5 py-3 text-left transition-colors cursor-pointer"
+                      >
+                        <span className="text-xl sm:text-2xl font-bold tabular-nums text-amber-400 block leading-none">
+                          {scoreData.warning}
+                        </span>
+                        <span className="text-[11px] font-medium text-slate-200 mt-1.5 block">Warning findings</span>
+                        <span className="text-[10px] text-slate-400 mt-0.5 block">
+                          {scoreData.warningResources} resource{scoreData.warningResources === 1 ? "" : "s"}
+                          {scoreData.warningAdvisories > 0 ? ` + ${scoreData.warningAdvisories} advisory` : ""}
+                        </span>
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={() => jumpToInventory("COST_UNUSED")}
-                      className="rounded-xl border border-slate-800 hover:border-sky-500/40 bg-slate-950/70 hover:bg-sky-950/20 px-3.5 py-3 text-left transition-colors cursor-pointer"
-                    >
-                      <span className="text-xl sm:text-2xl font-bold tabular-nums text-sky-300 block leading-none">
-                        {scoreData.potentialCostWaste}
-                      </span>
-                      <span className="text-[11px] font-medium text-slate-200 mt-1.5 block">Cost waste findings</span>
-                      <span className="text-[10px] text-slate-400 mt-0.5 block">
-                        {scoreData.costWasteResources} resource{scoreData.costWasteResources === 1 ? "" : "s"}
-                      </span>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => jumpToInventory("COST_UNUSED")}
+                        className="rounded-xl border border-slate-800 hover:border-sky-500/40 bg-slate-950/70 hover:bg-sky-950/20 px-3.5 py-3 text-left transition-colors cursor-pointer"
+                      >
+                        <span className="text-xl sm:text-2xl font-bold tabular-nums text-sky-300 block leading-none">
+                          {scoreData.potentialCostWaste}
+                        </span>
+                        <span className="text-[11px] font-medium text-slate-200 mt-1.5 block">Cost waste findings</span>
+                        <span className="text-[10px] text-slate-400 mt-0.5 block">
+                          {scoreData.costWasteResources} resource{scoreData.costWasteResources === 1 ? "" : "s"}
+                        </span>
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={() => jumpToInventory("HEALTHY")}
-                      className="rounded-xl border border-slate-800 hover:border-emerald-500/40 bg-slate-950/70 hover:bg-emerald-950/20 px-3.5 py-3 text-left transition-colors cursor-pointer"
-                    >
-                      <span className="text-xl sm:text-2xl font-bold tabular-nums text-emerald-400 block leading-none">
-                        {scoreData.healthy}
-                      </span>
-                      <span className="text-[11px] font-medium text-slate-200 mt-1.5 block">Healthy resources</span>
-                      <span className="text-[10px] text-slate-400 mt-0.5 block">
-                        of {scoreData.totalResources} discovered
-                      </span>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => jumpToInventory("HEALTHY")}
+                        className="rounded-xl border border-slate-800 hover:border-emerald-500/40 bg-slate-950/70 hover:bg-emerald-950/20 px-3.5 py-3 text-left transition-colors cursor-pointer"
+                      >
+                        <span className="text-xl sm:text-2xl font-bold tabular-nums text-emerald-400 block leading-none">
+                          {scoreData.healthy}
+                        </span>
+                        <span className="text-[11px] font-medium text-slate-200 mt-1.5 block">Healthy resources</span>
+                        <span className="text-[10px] text-slate-400 mt-0.5 block">
+                          of {scoreData.totalResources} discovered
+                        </span>
+                      </button>
+                    </div>
+                    <p className="text-[10px] text-slate-400 leading-relaxed">
+                      Finding tiles count findings (not mutually exclusive resource buckets) and can overlap when one resource has multiple findings; INFO review notes (0 pts) are excluded from Cost waste and shown below.
+                    </p>
                   </div>
                 </div>
 
@@ -967,6 +1008,7 @@ export default function DashboardScreen({
         onClose={() => setScoreModalOpen(false)}
         scoreData={scoreData}
         coverageFailuresCount={coverageFailures.length}
+        incompleteSummaryText={coverageSummary.incompleteSummaryText}
         skippedOptionalServices={skippedOptionalServices}
       />
 

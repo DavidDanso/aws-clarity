@@ -6,6 +6,7 @@ export default function ScoreModal({
   onClose,
   scoreData,
   coverageFailuresCount = 0,
+  incompleteSummaryText = "",
   skippedOptionalServices = [],
 }) {
   const dialogRef = useRef(null);
@@ -29,7 +30,7 @@ export default function ScoreModal({
         <div className="p-4 sm:p-5 border-b border-slate-800 flex items-start sm:items-center justify-between gap-3 shrink-0">
           <div className="min-w-0">
             <h3 id="score-modal-title" className="text-sm sm:text-base font-bold text-white">
-              How Your Health Score Is Calculated
+              Health Score &amp; Severity Definitions
             </h3>
             <p className="text-xs text-slate-400 mt-0.5">
               100% deterministic scoring derived strictly from verified rules
@@ -48,7 +49,7 @@ export default function ScoreModal({
         <div
           tabIndex={0}
           role="region"
-          aria-label="Health score calculation details"
+          aria-label="Health score calculation and severity definitions"
           className="p-4 sm:p-5 overflow-y-auto flex-1 space-y-5 text-xs"
         >
           <div className="p-3.5 sm:p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2.5">
@@ -59,11 +60,62 @@ export default function ScoreModal({
               Score = max(0, 100 − [10 × Critical + 4 × Warnings + 1 × Unused])
             </div>
             <p className="text-slate-400 text-[11px] leading-relaxed">
-              Scoring starts at 100 points and subtracts deterministic weights per verified finding.{" "}
+              Scoring starts at 100 points and subtracts deterministic weights per verified finding (floored at 0).{" "}
               <code className="text-slate-300">INFO</code> review observations deduct <strong>0 points</strong>.
               When any required service, region, or check is <code className="text-orange-300">INCOMPLETE</code>,
               the numeric score is withheld rather than calculated from partial coverage.
             </p>
+            <p className="text-[11px] text-slate-400 font-mono">
+              Rating bands: <span className="text-emerald-400">90–100 Excellent</span> ·{" "}
+              <span className="text-teal-400">75–89 Good</span> ·{" "}
+              <span className="text-amber-400">50–74 Fair</span> ·{" "}
+              <span className="text-orange-400">25–49 Poor</span> ·{" "}
+              <span className="text-red-400">0–24 Critical</span>
+            </p>
+          </div>
+
+          <div className="p-3.5 sm:p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2.5">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              Severity Levels &amp; Score Weights
+            </p>
+            <dl className="divide-y divide-slate-800/80 text-[11px]">
+              <div className="py-2 flex flex-col sm:flex-row sm:items-baseline gap-1 sm:gap-3">
+                <dt className="shrink-0 sm:w-32 flex items-center gap-2">
+                  <span className="font-mono font-bold text-red-400">CRITICAL</span>
+                  <span className="font-mono text-[10px] text-red-300/90">−10 pts</span>
+                </dt>
+                <dd className="text-slate-300 leading-relaxed">
+                  High-impact security exposures such as public SSH/RDP/database ports, public S3 policies or ACLs, console/admin IAM users without MFA, wildcard admin IAM roles, public RDS instances, or disabled CloudTrail logging.
+                </dd>
+              </div>
+              <div className="py-2 flex flex-col sm:flex-row sm:items-baseline gap-1 sm:gap-3">
+                <dt className="shrink-0 sm:w-32 flex items-center gap-2">
+                  <span className="font-mono font-bold text-amber-400">WARNING</span>
+                  <span className="font-mono text-[10px] text-amber-300/90">−4 pts</span>
+                </dt>
+                <dd className="text-slate-300 leading-relaxed">
+                  Security hardening, operational resilience, or ongoing cost risks such as IMDSv1 allowed, unencrypted EBS/RDS, disabled RDS backups or deletion protection, active IAM keys older than 90 days, or CloudWatch Log Groups set to Never Expire.
+                </dd>
+              </div>
+              <div className="py-2 flex flex-col sm:flex-row sm:items-baseline gap-1 sm:gap-3">
+                <dt className="shrink-0 sm:w-32 flex items-center gap-2">
+                  <span className="font-mono font-bold text-sky-300">UNUSED</span>
+                  <span className="font-mono text-[10px] text-sky-300/90">−1 pt</span>
+                </dt>
+                <dd className="text-slate-300 leading-relaxed">
+                  Unattached or idle resources that may incur avoidable charges or clutter (unassociated Elastic IPs, unattached EBS volumes, and unattached Internet Gateways).
+                </dd>
+              </div>
+              <div className="py-2 flex flex-col sm:flex-row sm:items-baseline gap-1 sm:gap-3">
+                <dt className="shrink-0 sm:w-32 flex items-center gap-2">
+                  <span className="font-mono font-bold text-slate-300">INFO</span>
+                  <span className="font-mono text-[10px] text-slate-400">0 pts</span>
+                </dt>
+                <dd className="text-slate-300 leading-relaxed">
+                  Informational review notes for configurations that are often legitimate (stopped EC2 instances, active NAT Gateways, snapshots without original volumes, Lambda functions unchanged &gt;90 days, or alarms in INSUFFICIENT_DATA). Never marks a resource unhealthy or deducts score points.
+                </dd>
+              </div>
+            </dl>
           </div>
 
           {!scoreData.isAvailable ? (
@@ -71,11 +123,13 @@ export default function ScoreModal({
               <p className="text-xs font-semibold text-orange-200">
                 Health score unavailable — assessment incomplete.
               </p>
-              <p className="text-[11px] text-orange-200/80 leading-relaxed">
-                {coverageFailuresCount > 0
+              <p className="text-[11px] text-orange-200/85 leading-relaxed">
+                {incompleteSummaryText
+                  ? incompleteSummaryText
+                  : coverageFailuresCount > 0
                   ? `${coverageFailuresCount} collection or check failure${coverageFailuresCount === 1 ? "" : "s"} prevented a complete assessment.`
                   : "One or more resources had incomplete checks."}{" "}
-                Resolve the missing permissions or unreachable region issues listed in Scan Coverage and re-scan to compute a full account health score.
+                Resolve the issues listed in Scan Coverage and re-scan to compute a numeric health score using the formula above.
               </p>
             </div>
           ) : (
