@@ -120,6 +120,7 @@ export default function DetailDrawer({ resource, onClose, scannedAt, history, pr
   const checks = Array.isArray(resource.assessment?.checks) ? resource.assessment.checks : [];
   const passedChecks = checks.filter((c) => c?.status === "PASSED");
   const failedChecks = checks.filter((c) => c?.status === "CHECK_FAILED");
+  const unverifiedChecks = checks.filter((c) => c?.status === "UNVERIFIED");
 
   return (
     <div
@@ -301,6 +302,25 @@ export default function DetailDrawer({ resource, onClose, scannedAt, history, pr
               </div>
             )}
 
+            {unverifiedChecks.length > 0 && (
+              <div className="mb-3 rounded-lg border border-amber-500/30 bg-amber-950/20 px-3 py-2.5 text-xs text-amber-200">
+                <p className="font-semibold text-amber-300">
+                  Unverified Assessment ({unverifiedChecks.length} check{unverifiedChecks.length === 1 ? "" : "s"} not verified in scope)
+                </p>
+                <p className="text-[11px] text-amber-200/85 mt-0.5">
+                  This resource cannot be marked Healthy until all applicable checks are verified. These checks could not be evaluated within the selected scan scope (not a permission or API failure):
+                </p>
+                <ul className="mt-1.5 list-disc pl-4 space-y-0.5 text-[11px]">
+                  {unverifiedChecks.map((chk, idx) => (
+                    <li key={`${chk.rule_id}-${idx}`}>
+                      <span className="font-mono font-semibold">{chk.rule_id}:</span>{" "}
+                      {chk.reason || "Check could not be verified within the selected scan scope."}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
             {!resource.issues || resource.issues.length === 0 ? (
               displayedStatus === "HEALTHY" ? (
                 <div className="rounded-xl border border-emerald-500/20 bg-emerald-950/10 p-4 flex items-center gap-3 text-sm text-emerald-400">
@@ -314,9 +334,21 @@ export default function DetailDrawer({ resource, onClose, scannedAt, history, pr
                     </p>
                   </div>
                 </div>
-              ) : (
+              ) : failedChecks.length > 0 && unverifiedChecks.length > 0 ? (
+                <div className="rounded-xl border border-orange-500/25 bg-orange-950/10 p-4 text-xs text-orange-200">
+                  No findings were triggered by the checks that ran, but one or more checks failed due to missing permissions or API errors and others could not be verified within the selected scan scope (listed above).
+                </div>
+              ) : failedChecks.length > 0 ? (
                 <div className="rounded-xl border border-orange-500/25 bg-orange-950/10 p-4 text-xs text-orange-200">
                   No findings were triggered by the checks that ran, but one or more checks failed due to missing permissions or API errors (listed above).
+                </div>
+              ) : unverifiedChecks.length > 0 ? (
+                <div className="rounded-xl border border-amber-500/25 bg-amber-950/10 p-4 text-xs text-amber-200">
+                  No findings were triggered by the checks that ran, but one or more checks could not be verified within the selected scan scope (listed above). This is not a permission or API failure, and the resource is not marked Healthy.
+                </div>
+              ) : (
+                <div className="rounded-xl border border-orange-500/25 bg-orange-950/10 p-4 text-xs text-orange-200">
+                  No findings were triggered by the checks that ran, but assessment metadata for this resource is incomplete, so it is not marked Healthy.
                 </div>
               )
             ) : (

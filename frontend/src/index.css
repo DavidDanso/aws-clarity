@@ -219,7 +219,7 @@
   z-index: 1;
 }
 
-@container (width < 640px) {
+@container (width < 900px) {
   .clarity-table,
   .clarity-table thead,
   .clarity-table tbody,

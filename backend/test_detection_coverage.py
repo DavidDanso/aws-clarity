@@ -209,9 +209,17 @@ class TestCollectorsAndPagination(unittest.TestCase):
         ct.get_trail_status.return_value = {"IsLogging": True}
 
         trails = cloudtrail.scan(session, "us-east-1")
-        self.assertEqual(len(trails), 1)
-        self.assertEqual(trails[0]["name"], "org-trail")
-        ct.describe_trails.assert_called_once_with(includeShadowTrails=False)
+        self.assertEqual(len(trails), 2)
+        by_name = {t["name"]: t for t in trails}
+        self.assertFalse(by_name["org-trail"]["raw"]["discovered_via_shadow"])
+        self.assertIs(by_name["org-trail"]["raw"]["is_logging"], True)
+        self.assertTrue(by_name["shadow-trail"]["raw"]["discovered_via_shadow"])
+        self.assertIsNone(by_name["shadow-trail"]["raw"]["is_logging"])
+        ct.describe_trails.assert_called_once_with(includeShadowTrails=True)
+        # GetTrailStatus must ONLY be called for the HomeRegion trail, never the shadow replica
+        ct.get_trail_status.assert_called_once_with(
+            Name="arn:aws:cloudtrail:us-east-1:123456789012:trail/org-trail"
+        )
 
     def test_iam_users_and_roles_pagination(self):
         session = MagicMock()

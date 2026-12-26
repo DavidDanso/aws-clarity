@@ -273,7 +273,9 @@ export function compareScans(prevResources, currResources, options = {}) {
     const currR = currResourceMap.get(finding.stableResourceId);
     if (currR) {
       const ruleFailed = (currR.assessment?.checks || []).some(
-        (c) => c?.rule_id === finding.ruleId && c?.status === "CHECK_FAILED"
+        (c) =>
+          c?.rule_id === finding.ruleId &&
+          (c?.status === "CHECK_FAILED" || c?.status === "UNVERIFIED")
       );
       if (currR.status === "INCOMPLETE" || currR.assessment?.status === "INCOMPLETE" || ruleFailed) {
         unverified.push({
