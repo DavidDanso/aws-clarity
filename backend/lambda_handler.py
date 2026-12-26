@@ -1793,11 +1793,19 @@ def run_scan(
         "incomplete_resources": sum(1 for r in all_resources if r.get("status") == "INCOMPLETE"),
         "security_risks": sum(1 for i in all_issues if i.get("category") == "Security Risk"),
         "operational_concerns": sum(1 for i in all_issues if i.get("category") == "Operational Concern"),
-        "potential_cost_waste": sum(1 for i in all_issues if i.get("category") == "Potential Cost Waste"),
+        "potential_cost_waste": sum(
+            1
+            for i in all_issues
+            if i.get("severity") != "INFO" and i.get("category") == "Potential Cost Waste"
+        ),
         "cost_risk_findings": sum(
             1
             for i in all_issues
-            if i.get("category") in ("Potential Cost Waste", "Cost Risk", "Unused") or i.get("severity") == "UNUSED"
+            if i.get("severity") != "INFO"
+            and (
+                i.get("category") in ("Potential Cost Waste", "Cost Risk", "Unused")
+                or i.get("severity") == "UNUSED"
+            )
         ),
         "health_score_available": not is_incomplete,
     }

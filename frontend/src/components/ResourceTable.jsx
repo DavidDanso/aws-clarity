@@ -5,7 +5,7 @@ import {
   STATUS_BADGE,
   SUPPORTED_SERVICES,
 } from "../utils/constants";
-import { normalizeCategory } from "../utils/securityScore";
+import { isActionableCostWasteIssue } from "../utils/securityScore";
 
 const PAGE_SIZE = 15;
 
@@ -39,9 +39,7 @@ function hasWarningFinding(resource) {
 }
 
 function hasPotentialCostWaste(resource) {
-  return (resource?.issues || []).some(
-    (i) => normalizeCategory(i?.category, i?.severity) === "Potential Cost Waste"
-  );
+  return (resource?.issues || []).some((i) => isActionableCostWasteIssue(i));
 }
 
 function hasInfoObservation(resource) {

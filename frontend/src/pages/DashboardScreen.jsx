@@ -542,64 +542,69 @@ export default function DashboardScreen({
                   )}
 
                   {/* Right: 4 Clean Clickable Stat Tiles (explicit finding vs resource semantics) */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 w-full md:w-auto md:min-w-[430px]">
-                    <button
-                      type="button"
-                      onClick={() => jumpToInventory("CRITICAL")}
-                      className="rounded-xl border border-slate-800 hover:border-red-500/40 bg-slate-950/70 hover:bg-red-950/20 px-3.5 py-3 text-left transition-colors cursor-pointer"
-                    >
-                      <span className="text-xl sm:text-2xl font-bold tabular-nums text-red-400 block leading-none">
-                        {scoreData.critical}
-                      </span>
-                      <span className="text-[11px] font-medium text-slate-200 mt-1.5 block">Critical findings</span>
-                      <span className="text-[10px] text-slate-400 mt-0.5 block">
-                        {scoreData.criticalResources} resource{scoreData.criticalResources === 1 ? "" : "s"}
-                        {scoreData.criticalAdvisories > 0 ? ` + ${scoreData.criticalAdvisories} advisory` : ""}
-                      </span>
-                    </button>
+                  <div className="space-y-2 w-full md:w-auto md:min-w-[430px]">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => jumpToInventory("CRITICAL")}
+                        className="rounded-xl border border-slate-800 hover:border-red-500/40 bg-slate-950/70 hover:bg-red-950/20 px-3.5 py-3 text-left transition-colors cursor-pointer"
+                      >
+                        <span className="text-xl sm:text-2xl font-bold tabular-nums text-red-400 block leading-none">
+                          {scoreData.critical}
+                        </span>
+                        <span className="text-[11px] font-medium text-slate-200 mt-1.5 block">Critical findings</span>
+                        <span className="text-[10px] text-slate-400 mt-0.5 block">
+                          {scoreData.criticalResources} resource{scoreData.criticalResources === 1 ? "" : "s"}
+                          {scoreData.criticalAdvisories > 0 ? ` + ${scoreData.criticalAdvisories} advisory` : ""}
+                        </span>
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={() => jumpToInventory("WARNING")}
-                      className="rounded-xl border border-slate-800 hover:border-amber-500/40 bg-slate-950/70 hover:bg-amber-950/20 px-3.5 py-3 text-left transition-colors cursor-pointer"
-                    >
-                      <span className="text-xl sm:text-2xl font-bold tabular-nums text-amber-400 block leading-none">
-                        {scoreData.warning}
-                      </span>
-                      <span className="text-[11px] font-medium text-slate-200 mt-1.5 block">Warning findings</span>
-                      <span className="text-[10px] text-slate-400 mt-0.5 block">
-                        {scoreData.warningResources} resource{scoreData.warningResources === 1 ? "" : "s"}
-                        {scoreData.warningAdvisories > 0 ? ` + ${scoreData.warningAdvisories} advisory` : ""}
-                      </span>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => jumpToInventory("WARNING")}
+                        className="rounded-xl border border-slate-800 hover:border-amber-500/40 bg-slate-950/70 hover:bg-amber-950/20 px-3.5 py-3 text-left transition-colors cursor-pointer"
+                      >
+                        <span className="text-xl sm:text-2xl font-bold tabular-nums text-amber-400 block leading-none">
+                          {scoreData.warning}
+                        </span>
+                        <span className="text-[11px] font-medium text-slate-200 mt-1.5 block">Warning findings</span>
+                        <span className="text-[10px] text-slate-400 mt-0.5 block">
+                          {scoreData.warningResources} resource{scoreData.warningResources === 1 ? "" : "s"}
+                          {scoreData.warningAdvisories > 0 ? ` + ${scoreData.warningAdvisories} advisory` : ""}
+                        </span>
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={() => jumpToInventory("COST_UNUSED")}
-                      className="rounded-xl border border-slate-800 hover:border-sky-500/40 bg-slate-950/70 hover:bg-sky-950/20 px-3.5 py-3 text-left transition-colors cursor-pointer"
-                    >
-                      <span className="text-xl sm:text-2xl font-bold tabular-nums text-sky-300 block leading-none">
-                        {scoreData.potentialCostWaste}
-                      </span>
-                      <span className="text-[11px] font-medium text-slate-200 mt-1.5 block">Cost waste findings</span>
-                      <span className="text-[10px] text-slate-400 mt-0.5 block">
-                        {scoreData.costWasteResources} resource{scoreData.costWasteResources === 1 ? "" : "s"}
-                      </span>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => jumpToInventory("COST_UNUSED")}
+                        className="rounded-xl border border-slate-800 hover:border-sky-500/40 bg-slate-950/70 hover:bg-sky-950/20 px-3.5 py-3 text-left transition-colors cursor-pointer"
+                      >
+                        <span className="text-xl sm:text-2xl font-bold tabular-nums text-sky-300 block leading-none">
+                          {scoreData.potentialCostWaste}
+                        </span>
+                        <span className="text-[11px] font-medium text-slate-200 mt-1.5 block">Cost waste findings</span>
+                        <span className="text-[10px] text-slate-400 mt-0.5 block">
+                          {scoreData.costWasteResources} resource{scoreData.costWasteResources === 1 ? "" : "s"}
+                        </span>
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={() => jumpToInventory("HEALTHY")}
-                      className="rounded-xl border border-slate-800 hover:border-emerald-500/40 bg-slate-950/70 hover:bg-emerald-950/20 px-3.5 py-3 text-left transition-colors cursor-pointer"
-                    >
-                      <span className="text-xl sm:text-2xl font-bold tabular-nums text-emerald-400 block leading-none">
-                        {scoreData.healthy}
-                      </span>
-                      <span className="text-[11px] font-medium text-slate-200 mt-1.5 block">Healthy resources</span>
-                      <span className="text-[10px] text-slate-400 mt-0.5 block">
-                        of {scoreData.totalResources} discovered
-                      </span>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => jumpToInventory("HEALTHY")}
+                        className="rounded-xl border border-slate-800 hover:border-emerald-500/40 bg-slate-950/70 hover:bg-emerald-950/20 px-3.5 py-3 text-left transition-colors cursor-pointer"
+                      >
+                        <span className="text-xl sm:text-2xl font-bold tabular-nums text-emerald-400 block leading-none">
+                          {scoreData.healthy}
+                        </span>
+                        <span className="text-[11px] font-medium text-slate-200 mt-1.5 block">Healthy resources</span>
+                        <span className="text-[10px] text-slate-400 mt-0.5 block">
+                          of {scoreData.totalResources} discovered
+                        </span>
+                      </button>
+                    </div>
+                    <p className="text-[10px] text-slate-400 leading-relaxed">
+                      Finding tiles count findings (not mutually exclusive resource buckets) and can overlap when one resource has multiple findings; INFO review notes (0 pts) are excluded from Cost waste and shown below.
+                    </p>
                   </div>
                 </div>
 
