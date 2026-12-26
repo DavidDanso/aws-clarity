@@ -411,39 +411,73 @@ export default function DashboardScreen({
 
           {scanResults && (
             <>
-              {/* Account-Wide Critical Advisory (e.g. CT-000 No CloudTrail) */}
+              {/* Account-Wide Advisories (e.g. CT-000 No CloudTrail / Incomplete CloudTrail Discovery) */}
               {accountAdvisories.length > 0 && (
                 <div className="space-y-2.5">
-                  {accountAdvisories.map((adv, idx) => (
-                    <details
-                      key={`${adv.rule_id}-${idx}`}
-                      className="clarity-disclosure rounded-xl border border-red-500/35 bg-red-950/20 px-4 py-3 text-xs"
-                    >
-                      <summary className="text-red-100 font-semibold">
-                        <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-red-500/15 text-red-300 border border-red-500/30 shrink-0">
-                          {adv.rule_id}
-                        </span>
-                        <span className="truncate">{adv.title}</span>
-                        <span className="ml-auto text-[11px] font-normal text-red-300/80 shrink-0">
-                          View fix
-                        </span>
-                      </summary>
-                      <div className="pt-3 pl-4 space-y-1.5 text-slate-300 leading-relaxed">
-                        <p>{adv.why}</p>
-                        {adv.impact && (
-                          <p className="text-amber-200/90">
-                            <strong className="text-amber-300">Impact &amp; Dependencies:</strong> {adv.impact}
-                          </p>
-                        )}
-                        <p className="text-teal-300">
-                          <strong className="text-teal-400">Fix:</strong> {adv.fix}
-                        </p>
-                        <p className="text-emerald-300/90">
-                          <strong className="text-emerald-400">Verify:</strong> {adv.verify}
-                        </p>
-                      </div>
-                    </details>
-                  ))}
+                  {accountAdvisories.map((adv, idx) => {
+                    const isCriticalAdv = adv.severity === "CRITICAL";
+                    const isWarningAdv = adv.severity === "WARNING";
+                    const boxClass = isCriticalAdv
+                      ? "border-red-500/35 bg-red-950/20"
+                      : isWarningAdv
+                      ? "border-amber-500/35 bg-amber-950/20"
+                      : "border-orange-500/35 bg-orange-950/20";
+                    const summaryClass = isCriticalAdv
+                      ? "text-red-100"
+                      : isWarningAdv
+                      ? "text-amber-100"
+                      : "text-orange-100";
+                    const badgeClass = isCriticalAdv
+                      ? "bg-red-500/15 text-red-300 border-red-500/30"
+                      : isWarningAdv
+                      ? "bg-amber-500/15 text-amber-300 border-amber-500/30"
+                      : "bg-orange-500/15 text-orange-200 border-orange-500/30";
+                    const actionClass = isCriticalAdv
+                      ? "text-red-300/80"
+                      : isWarningAdv
+                      ? "text-amber-300/80"
+                      : "text-orange-200/80";
+
+                    return (
+                      <details
+                        key={`${adv.rule_id}-${idx}`}
+                        className={`clarity-disclosure rounded-xl border px-4 py-3 text-xs ${boxClass}`}
+                      >
+                        <summary className={`${summaryClass} font-semibold`}>
+                          <span className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border shrink-0 ${badgeClass}`}>
+                            {adv.rule_id}
+                          </span>
+                          {!isCriticalAdv && adv.severity && (
+                            <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-slate-900/70 text-slate-300 border border-slate-700/70 shrink-0">
+                              {adv.severity}
+                            </span>
+                          )}
+                          <span className="truncate">{adv.title}</span>
+                          <span className={`ml-auto text-[11px] font-normal shrink-0 ${actionClass}`}>
+                            {isCriticalAdv ? "View fix" : "View details"}
+                          </span>
+                        </summary>
+                        <div className="pt-3 pl-4 space-y-1.5 text-slate-300 leading-relaxed">
+                          <p>{adv.why}</p>
+                          {adv.impact && (
+                            <p className="text-amber-200/90">
+                              <strong className="text-amber-300">Impact &amp; Dependencies:</strong> {adv.impact}
+                            </p>
+                          )}
+                          {adv.fix && (
+                            <p className="text-teal-300">
+                              <strong className="text-teal-400">Next step:</strong> {adv.fix}
+                            </p>
+                          )}
+                          {adv.verify && (
+                            <p className="text-emerald-300/90">
+                              <strong className="text-emerald-400">Verify:</strong> {adv.verify}
+                            </p>
+                          )}
+                        </div>
+                      </details>
+                    );
+                  })}
                 </div>
               )}
 

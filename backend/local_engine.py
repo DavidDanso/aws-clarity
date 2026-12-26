@@ -56,6 +56,7 @@ from lambda_handler import (
     _resolve_check_failure_permission,
     _scan_region_batch_local,
     _scanner_status_entry,
+    build_cloudtrail_account_advisories,
     classify_coverage_failure,
     discover_enabled_regions,
     summarize_coverage_failures,
@@ -1610,45 +1611,13 @@ def run_local_scan(
                     "category": classify_coverage_failure(chk_reason, status="INCOMPLETE"),
                 })
 
-    ct_statuses = [s for s in scanner_statuses if s["key"] == "cloudtrail_trails"]
-    ct_all_ok = bool(ct_statuses) and all(s["status"] == "COMPLETED" for s in ct_statuses)
-    account_advisories = []
-    # Only emit account-wide CT-000 when all enabled regions were discovered & scanned cleanly.
-    # On user-selected partial region subsets, a multi-region trail may live in another HomeRegion.
-    if (
-        scan_all_regions
-        and region_discovery.get("status") == "COMPLETE"
-        and ct_all_ok
-        and len(resources.get("cloudtrail_trails", [])) == 0
-    ):
-        account_advisories.append({
-            "rule_id": "CT-000",
-            "severity": "CRITICAL",
-            "category": "Security Risk",
-            "service": "CloudTrail",
-            "title": "No CloudTrail trails configured in this AWS account",
-            "why": (
-                "Without an active multi-region CloudTrail trail, management API events older than 90 days are not "
-                "archived to S3 and unauthorized changes are difficult to investigate."
-            ),
-            "evidence": {
-                "RegionsChecked": str(len(target_regions)),
-                "TrailsFound": "0",
-                "Scope": "All enabled regions (DescribeTrails includeShadowTrails=False)",
-            },
-            "impact": (
-                "Your first trail delivering a copy of management events is free in CloudTrail (S3 bucket storage costs "
-                "still apply); additional management-event trails incur CloudTrail fees. Dependency check: if this is "
-                "an AWS Organizations member account covered by a management-account Organization trail or CloudTrail "
-                "Lake Event Data Store, confirm that coverage before creating a duplicate trail."
-            ),
-            "fix": (
-                "First verify whether an AWS Organizations trail or CloudTrail Lake Event Data Store already covers "
-                "this account. If not, open CloudTrail → Trails → Create trail, enable 'Apply trail to all regions', "
-                "and enable log file validation."
-            ),
-            "verify": "Re-run `aws-clarity scan` across all enabled regions and import the new report to confirm an active multi-region CloudTrail trail appears.",
-        })
+    account_advisories = build_cloudtrail_account_advisories(
+        resources.get("cloudtrail_trails", []),
+        scanner_statuses,
+        target_regions,
+        scan_all_regions=scan_all_regions,
+        region_discovery=region_discovery,
+    )
 
     coverage_failures.sort(
         key=lambda item: (
@@ -1683,7 +1652,11 @@ def run_local_scan(
         "healthy": sum(1 for r in all_resources if r.get("status") == "HEALTHY"),
         "incomplete_resources": sum(1 for r in all_resources if r.get("status") == "INCOMPLETE"),
         "security_risks": sum(1 for i in all_issues if i.get("category") == "Security Risk")
-        + sum(1 for a in account_advisories if a.get("category") == "Security Risk"),
+        + sum(
+            1
+            for a in account_advisories
+            if a.get("category") == "Security Risk" and a.get("severity") != "INFO"
+        ),
         "operational_concerns": sum(1 for i in all_issues if i.get("category") == "Operational Concern"),
         "potential_cost_waste": sum(1 for i in all_issues if i.get("category") == "Potential Cost Waste"),
         "cost_risk_findings": sum(

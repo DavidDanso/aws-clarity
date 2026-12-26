@@ -1948,6 +1948,13 @@ def evaluate(
             # ------------------------------------------------------------------
             elif r_type == "cloudtrail_trails":
                 trail_name = r["name"]
+                if raw.get("discovered_via_shadow") and raw.get("is_logging") is None and "CT-001" not in rule_errors:
+                    shadow_reg = raw.get("shadow_discovered_in_region") or "a checked region"
+                    home_reg = raw.get("home_region") or r.get("region") or "its home region"
+                    rule_errors["CT-001"] = (
+                        f"Trail discovered via shadow replica in {shadow_reg}; live logging status "
+                        f"(GetTrailStatus) requires inspecting home region {home_reg}."
+                    )
                 if raw.get("is_logging") is False:
                     issues.append(_issue(
                         rule_id="CT-001",

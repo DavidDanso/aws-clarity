@@ -219,17 +219,199 @@ def discover_enabled_regions(session) -> tuple[list[str], dict]:
 
 
 def _deduplicate_resources(items: list[dict]) -> list[dict]:
-    """Deduplicate collected resources using canonical AWS identifier (ARN or type+region+id)."""
-    seen = set()
-    unique = []
+    """Deduplicate collected resources using canonical AWS identifier (ARN or type+region+id).
+
+    For CloudTrail trails discovered via both their authoritative HomeRegion and shadow
+    replicas in other regions, always prefer the authoritative HomeRegion record regardless
+    of regional completion order.
+    """
+    index_by_canonical: dict[str, int] = {}
+    unique: list[dict] = []
     for item in items:
         raw = item.get("raw") if isinstance(item.get("raw"), dict) else {}
         canonical = raw.get("arn") or f"{item.get('type')}::{item.get('region')}::{item.get('id')}"
-        if canonical in seen:
+        if canonical in index_by_canonical:
+            existing_idx = index_by_canonical[canonical]
+            existing_raw = (
+                unique[existing_idx].get("raw")
+                if isinstance(unique[existing_idx].get("raw"), dict)
+                else {}
+            )
+            if existing_raw.get("discovered_via_shadow") is True and not raw.get("discovered_via_shadow"):
+                unique[existing_idx] = item
             continue
-        seen.add(canonical)
+        index_by_canonical[canonical] = len(unique)
         unique.append(item)
     return unique
+
+
+def build_cloudtrail_account_advisories(
+    trails: list[dict],
+    scanner_statuses: list[dict],
+    target_regions: list[str],
+    *,
+    scan_all_regions: bool,
+    region_discovery: dict | None = None,
+) -> list[dict]:
+    """Build truthful account-level CT-000 advisories without overstating incomplete coverage.
+
+    - If >=1 trail was found (direct or deduplicated shadow replica): no absence advisory.
+    - All-regions scan + COMPLETE region discovery + all CloudTrail regions COMPLETED + 0 trails:
+      preserve existing CRITICAL CT-000 account-wide absence finding.
+    - All-regions scan + 0 CloudTrail regions COMPLETED: non-penalizing INFO STATUS_NOT_ESTABLISHED.
+    - All-regions scan + partial CloudTrail coverage + 0 trails: non-penalizing INFO INCOMPLETE_DISCOVERY.
+    - Explicit --regions scan + 0 trails: non-penalizing INFO SELECTED_REGIONS_ONLY (never an
+      account-wide absence claim).
+    """
+    if len(trails or []) > 0:
+        return []
+
+    ct_statuses = [s for s in (scanner_statuses or []) if s.get("key") == "cloudtrail_trails"]
+    ct_completed = [s for s in ct_statuses if s.get("status") == "COMPLETED"]
+    ct_failed = [s for s in ct_statuses if s.get("status") != "COMPLETED"]
+    ct_all_ok = bool(ct_statuses) and len(ct_failed) == 0
+    discovery_complete = (region_discovery or {}).get("status") == "COMPLETE"
+    total_regions = len(target_regions or [])
+
+    if scan_all_regions and discovery_complete and ct_all_ok:
+        return [{
+            "rule_id": "CT-000",
+            "severity": "CRITICAL",
+            "category": "Security Risk",
+            "service": "CloudTrail",
+            "title": "No CloudTrail trails configured in this AWS account",
+            "why": (
+                "Without an active multi-region CloudTrail trail, management API events older than 90 days are not "
+                "archived to S3 and unauthorized changes are difficult to investigate."
+            ),
+            "evidence": {
+                "RegionsChecked": str(total_regions),
+                "TrailsFound": "0",
+                "Scope": "All enabled regions (DescribeTrails includeShadowTrails=True)",
+            },
+            "impact": (
+                "Your first trail delivering a copy of management events is free in CloudTrail (S3 bucket storage costs "
+                "still apply); additional management-event trails incur CloudTrail fees. Dependency check: if this is "
+                "an AWS Organizations member account covered by a management-account Organization trail or CloudTrail "
+                "Lake Event Data Store, confirm that coverage before creating a duplicate trail."
+            ),
+            "fix": (
+                "First verify whether an AWS Organizations trail or CloudTrail Lake Event Data Store already covers "
+                "this account. If not, open CloudTrail → Trails → Create trail, enable 'Apply trail to all regions', "
+                "and enable log file validation."
+            ),
+            "verify": "Re-run `aws-clarity scan` across all enabled regions and import the new report to confirm an active multi-region CloudTrail trail appears.",
+        }]
+
+    if not scan_all_regions:
+        checked_regions = sorted({s.get("region") for s in ct_completed if s.get("region")})
+        failed_regions = sorted({s.get("region") for s in ct_failed if s.get("region")})
+        if len(ct_completed) == 0:
+            return [{
+                "rule_id": "CT-000",
+                "severity": "INFO",
+                "advisory_status": "STATUS_NOT_ESTABLISHED",
+                "category": "Security Risk",
+                "service": "CloudTrail",
+                "title": "CloudTrail status could not be established in the selected region(s)",
+                "why": (
+                    "CloudTrail discovery could not complete in any of the selected region(s), so neither "
+                    "selected-region nor account-wide CloudTrail status could be established."
+                ),
+                "evidence": {
+                    "SelectedRegions": ", ".join(target_regions or []),
+                    "RegionsChecked": "0",
+                    "RegionsFailed": str(len(failed_regions) or total_regions),
+                    "Scope": "Selected regions only (--regions)",
+                },
+                "fix": "Inspect Scan Coverage for the failing selected region(s) and re-run `aws-clarity scan` once connectivity or permissions are restored.",
+                "verify": "Confirm CloudTrail discovery succeeds in your target regions and re-import the updated report.",
+            }]
+        return [{
+            "rule_id": "CT-000",
+            "severity": "INFO",
+            "advisory_status": "SELECTED_REGIONS_ONLY",
+            "category": "Security Risk",
+            "service": "CloudTrail",
+            "title": (
+                f"No CloudTrail trail found in selected region(s) ({len(ct_completed)} of {total_regions} checked); "
+                "account-wide status not established"
+            ),
+            "why": (
+                "No CloudTrail trail (including replicated multi-region shadow trails) was found in the "
+                "explicitly selected region(s). Because this scan covered only selected regions (`--regions`), "
+                "single-region trails in other regions were not inspected and account-wide CloudTrail status "
+                "remains unconfirmed."
+            ),
+            "evidence": {
+                "SelectedRegions": ", ".join(target_regions or []),
+                "RegionsChecked": ", ".join(checked_regions) if checked_regions else str(len(ct_completed)),
+                "RegionsFailed": ", ".join(failed_regions) if failed_regions else "None",
+                "TrailsFound": "0",
+                "Scope": "Selected regions only (DescribeTrails includeShadowTrails=True)",
+            },
+            "fix": (
+                "Run `aws-clarity scan` without `--regions` (all enabled regions) or verify directly in the "
+                "AWS CloudTrail console whether an active multi-region trail, AWS Organizations trail, or "
+                "CloudTrail Lake Event Data Store covers this account."
+            ),
+            "verify": "Re-run an all-regions scan or confirm your trail configuration in the AWS CloudTrail console.",
+        }]
+
+    # All-regions scan with incomplete CloudTrail discovery
+    failed_regions = sorted({s.get("region") for s in ct_failed if s.get("region")})
+    if len(ct_completed) == 0:
+        return [{
+            "rule_id": "CT-000",
+            "severity": "INFO",
+            "advisory_status": "STATUS_NOT_ESTABLISHED",
+            "category": "Security Risk",
+            "service": "CloudTrail",
+            "title": f"CloudTrail status could not be established (0 of {total_regions} regions checked)",
+            "why": (
+                "CloudTrail discovery failed or timed out in every target region, so account-wide "
+                "CloudTrail status could not be established from available evidence."
+            ),
+            "evidence": {
+                "RegionsChecked": "0",
+                "RegionsUnchecked": str(total_regions),
+                "TrailsFound": "0",
+                "Scope": "Incomplete region coverage (DescribeTrails includeShadowTrails=True)",
+            },
+            "fix": "Review Scan Coverage to resolve regional connectivity, timeout, or IAM permission issues, then re-run `aws-clarity scan`.",
+            "verify": "Confirm CloudTrail discovery succeeds across enabled regions and re-import the report.",
+        }]
+
+    return [{
+        "rule_id": "CT-000",
+        "severity": "INFO",
+        "advisory_status": "INCOMPLETE_DISCOVERY",
+        "category": "Security Risk",
+        "service": "CloudTrail",
+        "title": (
+            f"No CloudTrail trail found in {len(ct_completed)} of {total_regions} checked regions; "
+            "account-wide status unconfirmed"
+        ),
+        "why": (
+            "No CloudTrail trail was identified in the available evidence (including replicated multi-region "
+            "shadow trails in checked regions). Some regions could not be assessed, so single-region trails "
+            "homed in unassessed regions—or trails whose replicas could not be inspected—may have been missed, "
+            "and account-wide CloudTrail status remains unconfirmed."
+        ),
+        "evidence": {
+            "RegionsChecked": str(len(ct_completed)),
+            "RegionsUnchecked": str(max(len(failed_regions), total_regions - len(ct_completed))),
+            "UncheckedRegions": ", ".join(failed_regions) if failed_regions else "Region discovery incomplete",
+            "TrailsFound": "0",
+            "Scope": "Partial region coverage (DescribeTrails includeShadowTrails=True)",
+        },
+        "fix": (
+            "Check the AWS CloudTrail console (or re-run `aws-clarity scan` once unreachable/timed-out regions "
+            "succeed) to verify whether an active multi-region trail, AWS Organizations trail, or CloudTrail "
+            "Lake Event Data Store is configured."
+        ),
+        "verify": "Re-run `aws-clarity scan` with complete CloudTrail coverage and confirm a multi-region trail appears.",
+    }]
 
 
 def _encode_result(payload: dict) -> str:
@@ -1587,21 +1769,13 @@ def run_scan(
         include_s3_checks=True,
     )
 
-    # Account-level CloudTrail advisory when CloudTrail collector succeeded and 0 trails exist
-    ct_statuses = [s for s in scanner_statuses if s["key"] == "cloudtrail_trails"]
-    ct_all_ok = bool(ct_statuses) and all(s["status"] == "COMPLETED" for s in ct_statuses)
-    account_advisories = []
-    if ct_all_ok and len(resources.get("cloudtrail_trails", [])) == 0:
-        account_advisories.append({
-            "rule_id": "CT-000",
-            "severity": "CRITICAL",
-            "category": "Security Risk",
-            "service": "CloudTrail",
-            "title": "No CloudTrail trails configured in this AWS account",
-            "why": "Without an active multi-region CloudTrail trail, API events older than 90 days are not archived to S3 and unauthorized changes are difficult to audit.",
-            "fix": "Open CloudTrail → Trails → Create trail, enable 'Apply trail to all regions', and enable log file validation.",
-            "verify": "Re-scan in AWS Clarity and confirm an active multi-region CloudTrail trail appears.",
-        })
+    account_advisories = build_cloudtrail_account_advisories(
+        resources.get("cloudtrail_trails", []),
+        scanner_statuses,
+        target_regions,
+        scan_all_regions=scan_all_regions,
+        region_discovery=region_discovery,
+    )
 
     is_incomplete = len(coverage_failures) > 0 or any(
         (r.get("assessment") or {}).get("status") == "INCOMPLETE"
