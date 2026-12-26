@@ -529,20 +529,14 @@ export default function DashboardScreen({
                         </h2>
                       </div>
                       <p className="text-xs text-slate-300 leading-relaxed">
-                        {coverageSummary.coverageMetadataMissing
-                          ? "This report is missing per-service coverage metadata, so we withhold the numeric score rather than assuming complete coverage."
-                          : coverageSummary.coverageMetadataInconsistent
-                          ? `This report's service coverage metadata is incomplete or inconsistent (${coverageSummary.metadataIssues.length} issue${coverageSummary.metadataIssues.length === 1 ? "" : "s"}), so we withhold the numeric score rather than assuming complete coverage.`
-                          : regionsFailed.length > 0
-                          ? `${regionsFailed.length} region${regionsFailed.length === 1 ? "" : "s"} couldn't be reached (${regionsFailed.join(", ")}), so we withhold the numeric score rather than guessing.`
-                          : `${coverageFailures.length || coverageSummary.incompleteResourceCount || "Some"} check${(coverageFailures.length || coverageSummary.incompleteResourceCount) === 1 ? "" : "s"} couldn't finish, so we withhold the numeric score rather than guessing.`}
+                        {coverageSummary.incompleteSummaryText}
                       </p>
                       <button
                         type="button"
                         onClick={() => setCoverageModalOpen(true)}
                         className="text-xs font-semibold text-orange-300 hover:text-orange-200 underline underline-offset-2 bg-transparent border-0 p-0 cursor-pointer"
                       >
-                        See incomplete regions &amp; details →
+                        See coverage &amp; failure details →
                       </button>
                     </div>
                   )}

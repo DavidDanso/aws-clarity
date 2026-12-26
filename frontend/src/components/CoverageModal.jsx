@@ -21,6 +21,7 @@ export default function CoverageModal({
   const metadataIssues = summary.metadataIssues || [];
   const failures = summary.failures;
   const regionalConnectivityFailures = summary.regionalConnectivityFailures || [];
+  const timeBudgetFailures = summary.timeBudgetFailures || [];
   const nonConnectivityFailures = summary.nonConnectivityFailures || [];
   const serviceRows = summary.serviceRows;
   const skippedOptionalChecks = summary.skippedOptionalChecks;
@@ -104,14 +105,14 @@ export default function CoverageModal({
             </div>
             <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 text-center">
               <p className="text-[10px] uppercase font-semibold text-slate-400">
-                {regionalConnectivityFailures.length > 0 && nonConnectivityFailures.length === 0
+                {regionalConnectivityFailures.length > 0 &&
+                timeBudgetFailures.length === 0 &&
+                nonConnectivityFailures.length === 0
                   ? "Unreachable Regions"
                   : "Collection Issues"}
               </p>
               <p className={`text-sm font-bold mt-0.5 ${failures.length > 0 ? "text-orange-400" : "text-emerald-400"}`}>
-                {regionalConnectivityFailures.length > 0 && nonConnectivityFailures.length === 0
-                  ? regionalConnectivityFailures.length
-                  : regionalConnectivityFailures.length + nonConnectivityFailures.length}
+                {regionalConnectivityFailures.length + timeBudgetFailures.length + nonConnectivityFailures.length}
               </p>
             </div>
           </div>
@@ -158,11 +159,45 @@ export default function CoverageModal({
             </div>
           )}
 
-          {/* Service & Permission Collection Failures (only non-connectivity failures) */}
+          {/* Scan Time-Budget Expirations (distinct from unreachable endpoints and IAM permissions) */}
+          {timeBudgetFailures.length > 0 && (
+            <div>
+              <h4 className="text-[11px] font-semibold uppercase tracking-wider text-amber-300 mb-2">
+                Scan Time-Budget Expirations ({timeBudgetFailures.length})
+              </h4>
+              <div
+                tabIndex={0}
+                role="region"
+                aria-label="Scan time-budget expiration issues"
+                className="max-h-52 overflow-y-auto rounded-lg bg-amber-950/20 border border-amber-500/30 divide-y divide-amber-500/20"
+              >
+                {timeBudgetFailures.map((grp) => (
+                  <div key={grp.region} className="p-3 space-y-1.5 text-[11px]">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="font-semibold text-amber-200 break-words">
+                        Region {grp.region}: collector(s) exceeded scan time budget
+                      </span>
+                      <span className="font-mono text-[10px] text-amber-300 bg-amber-950/60 px-1.5 py-0.5 rounded shrink-0">
+                        Scan Time Budget · Not an IAM Error
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-slate-300 leading-relaxed">
+                      Affected services ({grp.services.length}): {grp.services.join(", ")} (
+                      {grp.collectorCount} collector{grp.collectorCount === 1 ? "" : "s"} did not finish before the scan deadline in{" "}
+                      <span className="font-mono">{grp.region}</span>). Re-run targeting fewer regions with{" "}
+                      <code className="text-amber-200">--regions</code> if needed; this is not a missing IAM permission.
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Service & Permission Collection Failures (only non-connectivity, non-time-budget failures) */}
           {nonConnectivityFailures.length > 0 && (
             <div>
               <h4 className="text-[11px] font-semibold uppercase tracking-wider text-orange-400 mb-2">
-                Service &amp; Permission Collection Failures ({nonConnectivityFailures.length})
+                Missing Permissions, Throttling &amp; Service Failures ({nonConnectivityFailures.length})
               </h4>
               <div
                 tabIndex={0}
@@ -176,9 +211,18 @@ export default function CoverageModal({
                       <span className="font-semibold text-orange-200 break-words">
                         {f.service} · {f.label}
                       </span>
-                      <span className="font-mono text-[10px] text-orange-300 bg-orange-950/60 px-1.5 py-0.5 rounded shrink-0">
-                        {f.region}
-                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="font-mono text-[10px] text-slate-200 bg-slate-900/70 px-1.5 py-0.5 rounded">
+                          {f.category === "PERMISSION_DENIED"
+                            ? "Missing IAM Permission"
+                            : f.category === "THROTTLING_OR_TRANSIENT"
+                            ? "AWS Throttling / Transient"
+                            : "Collection Error"}
+                        </span>
+                        <span className="font-mono text-[10px] text-orange-300 bg-orange-950/60 px-1.5 py-0.5 rounded">
+                          {f.region}
+                        </span>
+                      </div>
                     </div>
                     <p className="text-orange-200/80 break-words">{f.reason}</p>
                     {f.required_permission && f.category === "PERMISSION_DENIED" && (

@@ -1094,9 +1094,12 @@ for (const [label, mutator] of invalidSkippedCases) {
   };
   const budgetGroup = groupCoverageFailures([rdsBudgetAp6, vpc001BudgetAp6]);
   assert.equal(budgetGroup.regionalConnectivityFailures.length, 0);
-  const vpcBudgetEntry = budgetGroup.nonConnectivityFailures.find((f) => f.service === "VPC");
-  assert.equal(vpcBudgetEntry.category, "COLLECTION_ERROR");
-  assert.equal(vpcBudgetEntry.required_permission, null);
+  assert.equal(budgetGroup.nonConnectivityFailures.length, 0);
+  assert.equal(budgetGroup.timeBudgetFailures.length, 1);
+  assert.equal(budgetGroup.timeBudgetFailures[0].region, "ap-southeast-6");
+  assert.equal(budgetGroup.timeBudgetFailures[0].category, "TIME_BUDGET_EXCEEDED");
+  assert.equal(budgetGroup.timeBudgetFailures[0].collectorCount, 1);
+  assert.equal(budgetGroup.timeBudgetFailures[0].blockedCheckCount, 1);
 
   const rdsThrottleAp6 = {
     service: "RDS",
