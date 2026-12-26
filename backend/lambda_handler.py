@@ -611,6 +611,27 @@ _AUTHORIZATION_DENIAL_PATTERNS = (
 )
 
 
+_PREFLIGHT_UNREACHABLE_PATTERNS = (
+    "aws regional endpoint ",
+    "https proxy ",
+    "probe timed out",
+    "probe failed",
+    "dns resolution failed",
+    "dns resolution timed out",
+)
+
+_TIME_BUDGET_PATTERNS = (
+    "collector exceeded scan time budget",
+    "scan deadline reached",
+)
+
+_THROTTLING_PATTERNS = (
+    "throttl",
+    "requestlimitexceeded",
+    "toomanyrequests",
+)
+
+
 def _is_authorization_denial_message(message: str | None) -> bool:
     low = (message or "").lower()
     return any(pat in low for pat in _AUTHORIZATION_DENIAL_PATTERNS)
@@ -618,16 +639,85 @@ def _is_authorization_denial_message(message: str | None) -> bool:
 
 def _is_connectivity_error_message(message: str | None) -> bool:
     low = (message or "").lower()
-    if _is_authorization_denial_message(low) or any(
-        tok in low
-        for tok in (
-            "throttl",
-            "requestlimitexceeded",
-            "toomanyrequests",
-        )
-    ):
+    if _is_authorization_denial_message(low) or any(tok in low for tok in _THROTTLING_PATTERNS):
         return False
     return any(pat in low for pat in _CONNECTIVITY_ERROR_PATTERNS)
+
+
+def classify_coverage_failure(reason: str | None, *, status: str | None = None) -> str:
+    """Classify a coverage failure into one of six distinct, truthful categories.
+
+    Returns one of:
+    - TIME_BUDGET_EXCEEDED: collector did not complete before the scan time budget.
+    - PERMISSION_DENIED: explicit AWS IAM/authorization denial.
+    - THROTTLING: AWS API throttling / rate-limit response.
+    - PREFLIGHT_UNREACHABLE: preflight regional TCP/DNS/proxy reachability failure.
+    - ENDPOINT_CONNECT_TIMEOUT: botocore/HTTP endpoint connection or read timeout.
+    - COLLECTION_ERROR: any other AWS service or SDK error.
+    """
+    low = (reason or "").lower()
+    if (status or "").upper() == "TIMED_OUT" or any(pat in low for pat in _TIME_BUDGET_PATTERNS):
+        return "TIME_BUDGET_EXCEEDED"
+    if _is_authorization_denial_message(low):
+        return "PERMISSION_DENIED"
+    if any(tok in low for tok in _THROTTLING_PATTERNS):
+        return "THROTTLING"
+    if any(pat in low for pat in _PREFLIGHT_UNREACHABLE_PATTERNS):
+        return "PREFLIGHT_UNREACHABLE"
+    if _is_connectivity_error_message(low):
+        return "ENDPOINT_CONNECT_TIMEOUT"
+    return "COLLECTION_ERROR"
+
+
+def summarize_coverage_failures(failures: list[dict]) -> dict:
+    """Build a deterministic per-category and per-region failure breakdown."""
+    categories = (
+        "TIME_BUDGET_EXCEEDED",
+        "ENDPOINT_CONNECT_TIMEOUT",
+        "PREFLIGHT_UNREACHABLE",
+        "PERMISSION_DENIED",
+        "THROTTLING",
+        "COLLECTION_ERROR",
+    )
+    counts = {cat: 0 for cat in categories}
+    regions_by_cat: dict[str, set[str]] = {cat: set() for cat in categories}
+
+    for item in failures or []:
+        if not isinstance(item, dict):
+            continue
+        cat = item.get("category") or classify_coverage_failure(item.get("reason"))
+        if cat not in counts:
+            cat = "COLLECTION_ERROR"
+        counts[cat] += 1
+        reg = item.get("region")
+        if isinstance(reg, str) and reg and reg != "global":
+            regions_by_cat[cat].add(reg)
+
+    return {
+        "counts_by_category": counts,
+        "regions_timed_out": sorted(regions_by_cat["TIME_BUDGET_EXCEEDED"]),
+        "regions_endpoint_timeout": sorted(regions_by_cat["ENDPOINT_CONNECT_TIMEOUT"]),
+        "regions_preflight_unreachable": sorted(regions_by_cat["PREFLIGHT_UNREACHABLE"]),
+        "regions_permission_denied": sorted(regions_by_cat["PERMISSION_DENIED"]),
+        "regions_throttled": sorted(regions_by_cat["THROTTLING"]),
+        "regions_other_error": sorted(regions_by_cat["COLLECTION_ERROR"]),
+    }
+
+
+def _interleave_regional_tasks(region_keys: dict[str, list[str]]) -> list[tuple[str, str]]:
+    """Interleave (collector_key, region) tasks round-robin across regions so one slow
+    region never monopolizes all worker threads while other regions wait."""
+    ordered_regions = [r for r, keys in region_keys.items() if keys]
+    if not ordered_regions:
+        return []
+    interleaved: list[tuple[str, str]] = []
+    max_len = max(len(region_keys[r]) for r in ordered_regions)
+    for idx in range(max_len):
+        for reg in ordered_regions:
+            keys = region_keys[reg]
+            if idx < len(keys):
+                interleaved.append((keys[idx], reg))
+    return interleaved
 
 
 _VPC_DEPENDENCY_PERMISSIONS = (
@@ -871,9 +961,10 @@ def _scan_region_batch_local(
         except Exception:
             pass
 
-    max_workers = min(max_workers_cap, max(14, len(regions) * len(regional_scanners)))
+    max_workers = min(max_workers_cap, max(1, len(regions) * len(regional_scanners)))
     executor = concurrent.futures.ThreadPoolExecutor(max_workers=max_workers)
     future_to_task = {}
+    any_timed_out = False
 
     try:
         def _record_connectivity_failure(key: str, reg: str, detail_msg: str) -> None:
@@ -891,20 +982,27 @@ def _scan_region_batch_local(
                 "region": reg,
                 "reason": err_reason,
                 "required_permission": None,
+                "category": classify_coverage_failure(err_reason, status="FAILED"),
             })
 
+        # Collect scheduled (region -> deque of collector keys) and dispatch fairly using
+        # least-active round-robin scheduling so no slow region can monopolize workers.
+        scheduled_region_keys: dict[str, list[str]] = {}
+
         if is_real_boto_session and regions:
-            probe_workers = max(1, min(len(regions), min(max_workers_cap, 24)))
+            probe_workers = max(1, min(len(regions), min(max_workers_cap, 12)))
             probe_waves = (len(regions) + probe_workers - 1) // probe_workers
             ec2_failed_regions: dict[str, str] = {}
+            reachable_region_keys: dict[str, list[str]] = {}
             probe_executor = concurrent.futures.ThreadPoolExecutor(max_workers=probe_workers)
+            probe_timed_out = False
             try:
                 probe_futs = {
                     probe_executor.submit(_probe_region_endpoint, region, probe_timeout_s): region
                     for region in regions
                 }
                 completed_probes = set()
-                # Scale wait budget fairly for multi-wave region lists (e.g. 32 regions across 24 workers)
+                # Scale wait budget fairly for multi-wave region lists across bounded probe workers
                 # while remaining strictly bounded by the overall scan deadline.
                 probe_wait_budget = min(
                     max(0.5, probe_timeout_s * probe_waves + 1.0),
@@ -919,25 +1017,28 @@ def _scan_region_batch_local(
                         except Exception as exc:
                             reachable, reason = False, f"AWS region {region} probe failed ({redact_credential_strings(str(exc))})"
                         if reachable:
-                            # Fast path: EC2 endpoint reachable -> run all regional collectors with zero extra probes
-                            for key, fn in regional_scanners.items():
-                                future_to_task[executor.submit(fn, session, region)] = (key, region)
+                            reachable_region_keys[region] = list(regional_scanners.keys())
                         else:
                             ec2_failed_regions[region] = (
                                 reason or f"AWS regional endpoint ec2.{region}.amazonaws.com unreachable"
                             )
                 except concurrent.futures.TimeoutError:
-                    pass
+                    probe_timed_out = True
 
                 for pfut, region in probe_futs.items():
                     if pfut in completed_probes:
                         continue
+                    probe_timed_out = True
                     pfut.cancel()
                     ec2_failed_regions[region] = (
                         f"AWS regional endpoint ec2.{region}.amazonaws.com probe timed out after {probe_timeout_s:.1f}s"
                     )
             finally:
-                probe_executor.shutdown(wait=False, cancel_futures=True)
+                probe_executor.shutdown(wait=not probe_timed_out, cancel_futures=probe_timed_out)
+
+            for r in regions:
+                if r in reachable_region_keys:
+                    scheduled_region_keys[r] = list(reachable_region_keys[r])
 
             # Service-aware fallback (ONLY for regions whose initial EC2 endpoint probe failed):
             # Mark EC2-endpoint collectors (EC2, VPC, EBS) failed, and independently probe each
@@ -972,6 +1073,8 @@ def _scan_region_batch_local(
                             max(0.2, remaining_before_fallback - 0.1),
                         )
                         fb_executor = concurrent.futures.ThreadPoolExecutor(max_workers=fallback_workers)
+                        fb_timed_out = False
+                        fb_reachable_keys: dict[str, list[str]] = {}
                         try:
                             fb_futs = {
                                 fb_executor.submit(_probe_service_endpoint, prefix, region, fallback_timeout_s): (
@@ -995,11 +1098,7 @@ def _scan_region_batch_local(
                                             f"({redact_credential_strings(str(exc))})"
                                         )
                                     if svc_ok:
-                                        for key in keys_for_prefix:
-                                            future_to_task[executor.submit(regional_scanners[key], session, region)] = (
-                                                key,
-                                                region,
-                                            )
+                                        fb_reachable_keys.setdefault(region, []).extend(keys_for_prefix)
                                     else:
                                         detail = (
                                             svc_reason
@@ -1008,11 +1107,12 @@ def _scan_region_batch_local(
                                         for key in keys_for_prefix:
                                             _record_connectivity_failure(key, region, detail)
                             except concurrent.futures.TimeoutError:
-                                pass
+                                fb_timed_out = True
 
                             for fbfut, (prefix, region, keys_for_prefix) in fb_futs.items():
                                 if fbfut in fb_completed:
                                     continue
+                                fb_timed_out = True
                                 fbfut.cancel()
                                 detail = (
                                     f"AWS regional endpoint {prefix}.{region}.amazonaws.com "
@@ -1021,87 +1121,139 @@ def _scan_region_batch_local(
                                 for key in keys_for_prefix:
                                     _record_connectivity_failure(key, region, detail)
                         finally:
-                            fb_executor.shutdown(wait=False, cancel_futures=True)
+                            fb_executor.shutdown(wait=not fb_timed_out, cancel_futures=fb_timed_out)
+
+                        for r in regions:
+                            if r in fb_reachable_keys:
+                                scheduled_region_keys.setdefault(r, []).extend(fb_reachable_keys[r])
         else:
             for region in regions:
-                for key, fn in regional_scanners.items():
-                    future_to_task[executor.submit(fn, session, region)] = (key, region)
+                scheduled_region_keys[region] = list(regional_scanners.keys())
 
-        completed_futures = set()
-        remaining = max(1.0, (started + deadline_s) - time.monotonic())
-        try:
-            for future in concurrent.futures.as_completed(future_to_task.keys(), timeout=remaining):
-                completed_futures.add(future)
-                key, region = future_to_task[future]
-                meta = SCANNER_METADATA[key]
-                try:
-                    result = future.result()
-                    resources[key].extend(result)
-                    assessment_errors = _collect_assessment_errors(result)
-                    if assessment_errors:
-                        reason = "; ".join(f"{name}: {msg}" for name, msg in assessment_errors[:5])
-                        req_perm = meta["permission"] if _is_authorization_denial_message(reason) else None
-                        entry = _scanner_status_entry(key, region, "INCOMPLETE", len(result), reason)
-                        entry["required_permission"] = req_perm
-                        scanner_statuses.append(entry)
-                        coverage_failures.append({
-                            "service": meta["service"],
-                            "label": meta["label"],
-                            "region": region,
-                            "reason": reason,
-                            "required_permission": req_perm,
-                        })
-                    else:
-                        scanner_statuses.append(_scanner_status_entry(key, region, "COMPLETED", len(result)))
-                except ScannerError as e:
-                    resources[key].extend(e.resources)
-                    state = "INCOMPLETE" if e.resources else "FAILED"
-                    raw_msg = redact_credential_strings(str(e))
-                    is_conn_err = _is_connectivity_error_message(raw_msg)
-                    is_auth_denial = _is_authorization_denial_message(raw_msg)
-                    reason_msg = (
-                        f"Region {region}: endpoint connectivity could not be established ({raw_msg}; not a missing IAM permission)"
-                        if is_conn_err and "not a missing iam permission" not in raw_msg.lower()
-                        else raw_msg
-                    )
-                    req_perm = meta["permission"] if is_auth_denial else None
-                    entry = _scanner_status_entry(key, region, state, len(e.resources), reason_msg)
+        # Fair round-robin least-active dispatcher: keep at most `max_workers` tasks in flight
+        # at once and always select the next task from the region with the fewest active workers
+        # (breaking ties in round-robin region order).
+        region_order = [r for r in regions if scheduled_region_keys.get(r)]
+        pending_by_region = {r: list(scheduled_region_keys[r]) for r in region_order}
+        active_per_region = {r: 0 for r in region_order}
+        in_flight: dict[concurrent.futures.Future, tuple[str, str]] = {}
+        rr_cursor = 0
+
+        def _fill_workers() -> None:
+            nonlocal rr_cursor
+            while len(in_flight) < max_workers:
+                candidates = [r for r in region_order if pending_by_region.get(r)]
+                if not candidates:
+                    return
+                min_active = min(active_per_region[r] for r in candidates)
+                # Pick first candidate with min_active starting at rr_cursor for fair round-robin
+                chosen = None
+                total_r = len(region_order)
+                for offset in range(total_r):
+                    reg = region_order[(rr_cursor + offset) % total_r]
+                    if pending_by_region.get(reg) and active_per_region[reg] == min_active:
+                        chosen = reg
+                        rr_cursor = (region_order.index(reg) + 1) % total_r
+                        break
+                if chosen is None:
+                    return
+                key = pending_by_region[chosen].pop(0)
+                fut = executor.submit(regional_scanners[key], session, chosen)
+                in_flight[fut] = (key, chosen)
+                future_to_task[fut] = (key, chosen)
+                active_per_region[chosen] += 1
+
+        def _handle_completed_future(future, key: str, region: str) -> None:
+            meta = SCANNER_METADATA[key]
+            try:
+                result = future.result()
+                resources[key].extend(result)
+                assessment_errors = _collect_assessment_errors(result)
+                if assessment_errors:
+                    reason = "; ".join(f"{name}: {msg}" for name, msg in assessment_errors[:5])
+                    req_perm = meta["permission"] if _is_authorization_denial_message(reason) else None
+                    entry = _scanner_status_entry(key, region, "INCOMPLETE", len(result), reason)
                     entry["required_permission"] = req_perm
                     scanner_statuses.append(entry)
                     coverage_failures.append({
                         "service": meta["service"],
                         "label": meta["label"],
                         "region": region,
-                        "reason": reason_msg,
+                        "reason": reason,
                         "required_permission": req_perm,
+                        "category": classify_coverage_failure(reason, status="INCOMPLETE"),
                     })
-                except Exception as e:
-                    raw_msg = redact_credential_strings(str(e))
-                    is_conn_err = _is_connectivity_error_message(raw_msg)
-                    is_auth_denial = _is_authorization_denial_message(raw_msg)
-                    reason_msg = (
-                        f"Region {region}: endpoint connectivity could not be established ({raw_msg}; not a missing IAM permission)"
-                        if is_conn_err and "not a missing iam permission" not in raw_msg.lower()
-                        else raw_msg
-                    )
-                    req_perm = meta["permission"] if is_auth_denial else None
-                    entry = _scanner_status_entry(key, region, "FAILED", 0, reason_msg)
-                    entry["required_permission"] = req_perm
-                    scanner_statuses.append(entry)
-                    coverage_failures.append({
-                        "service": meta["service"],
-                        "label": meta["label"],
-                        "region": region,
-                        "reason": reason_msg,
-                        "required_permission": req_perm,
-                    })
-        except concurrent.futures.TimeoutError:
-            pass
+                else:
+                    scanner_statuses.append(_scanner_status_entry(key, region, "COMPLETED", len(result)))
+            except ScannerError as e:
+                resources[key].extend(e.resources)
+                state = "INCOMPLETE" if e.resources else "FAILED"
+                raw_msg = redact_credential_strings(str(e))
+                is_conn_err = _is_connectivity_error_message(raw_msg)
+                is_auth_denial = _is_authorization_denial_message(raw_msg)
+                reason_msg = (
+                    f"Region {region}: endpoint connectivity could not be established ({raw_msg}; not a missing IAM permission)"
+                    if is_conn_err and "not a missing iam permission" not in raw_msg.lower()
+                    else raw_msg
+                )
+                req_perm = meta["permission"] if is_auth_denial else None
+                entry = _scanner_status_entry(key, region, state, len(e.resources), reason_msg)
+                entry["required_permission"] = req_perm
+                scanner_statuses.append(entry)
+                coverage_failures.append({
+                    "service": meta["service"],
+                    "label": meta["label"],
+                    "region": region,
+                    "reason": reason_msg,
+                    "required_permission": req_perm,
+                    "category": classify_coverage_failure(reason_msg, status=state),
+                })
+            except Exception as e:
+                raw_msg = redact_credential_strings(str(e))
+                is_conn_err = _is_connectivity_error_message(raw_msg)
+                is_auth_denial = _is_authorization_denial_message(raw_msg)
+                reason_msg = (
+                    f"Region {region}: endpoint connectivity could not be established ({raw_msg}; not a missing IAM permission)"
+                    if is_conn_err and "not a missing iam permission" not in raw_msg.lower()
+                    else raw_msg
+                )
+                req_perm = meta["permission"] if is_auth_denial else None
+                entry = _scanner_status_entry(key, region, "FAILED", 0, reason_msg)
+                entry["required_permission"] = req_perm
+                scanner_statuses.append(entry)
+                coverage_failures.append({
+                    "service": meta["service"],
+                    "label": meta["label"],
+                    "region": region,
+                    "reason": reason_msg,
+                    "required_permission": req_perm,
+                    "category": classify_coverage_failure(reason_msg, status="FAILED"),
+                })
 
-        for future, (key, region) in future_to_task.items():
-            if future in completed_futures:
-                continue
-            future.cancel()
+        _fill_workers()
+        deadline_at = started + deadline_s
+        while in_flight:
+            remaining = deadline_at - time.monotonic()
+            if remaining <= 0:
+                any_timed_out = True
+                break
+            done, _ = concurrent.futures.wait(
+                in_flight.keys(),
+                timeout=remaining,
+                return_when=concurrent.futures.FIRST_COMPLETED,
+            )
+            if not done:
+                any_timed_out = True
+                break
+            for fut in done:
+                key, region = in_flight.pop(fut)
+                active_per_region[region] = max(0, active_per_region[region] - 1)
+                _handle_completed_future(fut, key, region)
+            if time.monotonic() < deadline_at:
+                _fill_workers()
+
+        # Mark any remaining in-flight futures and unsubmitted queued tasks as TIMED_OUT
+        def _record_timeout(key: str, region: str) -> None:
             meta = SCANNER_METADATA[key]
             reason = "Collector exceeded scan time budget"
             entry = _scanner_status_entry(key, region, "TIMED_OUT", 0, reason)
@@ -1113,9 +1265,20 @@ def _scan_region_batch_local(
                 "region": region,
                 "reason": reason,
                 "required_permission": None,
+                "category": "TIME_BUDGET_EXCEEDED",
             })
+
+        for fut, (key, region) in list(in_flight.items()):
+            any_timed_out = True
+            fut.cancel()
+            _record_timeout(key, region)
+
+        for region in region_order:
+            for key in pending_by_region.get(region, []):
+                any_timed_out = True
+                _record_timeout(key, region)
     finally:
-        executor.shutdown(wait=False, cancel_futures=True)
+        executor.shutdown(wait=not any_timed_out, cancel_futures=any_timed_out)
 
     return resources, scanner_statuses, coverage_failures
 

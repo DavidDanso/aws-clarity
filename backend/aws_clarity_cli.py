@@ -734,6 +734,23 @@ def _print_final_scan_summary(report: dict, output_path: str, include_s3: bool) 
         f"  Failed Regions      : {', '.join(regions_failed) if regions_failed else 'None'}",
         file=sys.stderr,
     )
+    failure_summary = cov.get("failure_summary") or {}
+    cat_counts = failure_summary.get("counts_by_category") or {}
+    active_cats = [
+        (label, cat_counts.get(key, 0))
+        for key, label in (
+            ("TIME_BUDGET_EXCEEDED", "Time-budget"),
+            ("ENDPOINT_CONNECT_TIMEOUT", "Endpoint timeout"),
+            ("PREFLIGHT_UNREACHABLE", "Preflight unreachable"),
+            ("PERMISSION_DENIED", "Permission"),
+            ("THROTTLING", "Throttling"),
+            ("COLLECTION_ERROR", "Other"),
+        )
+        if cat_counts.get(key, 0) > 0
+    ]
+    if active_cats:
+        breakdown = " | ".join(f"{label}: {cnt}" for label, cnt in active_cats)
+        print(f"  Failure Breakdown   : {breakdown}", file=sys.stderr)
     print(f"  Optional S3 Checks  : {s3_status}", file=sys.stderr)
 
     perm_note = "mode 0600" if os.name == "posix" else "standard Windows user directory ACLs (0600 N/A on Windows)"

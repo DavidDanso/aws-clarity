@@ -56,7 +56,9 @@ from lambda_handler import (
     _resolve_check_failure_permission,
     _scan_region_batch_local,
     _scanner_status_entry,
+    classify_coverage_failure,
     discover_enabled_regions,
+    summarize_coverage_failures,
 )
 from scanner import iam, s3
 from scanner.misconfig import SERVICE_COVERAGE_MATRIX, evaluate, get_rules_catalog
@@ -76,6 +78,22 @@ LOCAL_BOTO_CONFIG = Config(
     max_pool_connections=32,
     retries={"max_attempts": 2, "mode": "standard"},
 )
+
+# Bounded regional/probe worker concurrency for local scans (reduces DNS/TLS burst pressure)
+LOCAL_REGIONAL_MAX_WORKERS = 12
+LOCAL_SCAN_DEADLINE_MIN_S = 90.0
+LOCAL_SCAN_DEADLINE_MAX_S = 180.0
+
+
+def compute_local_scan_deadline(region_count: int) -> float:
+    """Compute deterministic region-scaled local scan deadline in seconds.
+
+    Formula: max(90, min(180, 30 + 4.5 * N)), rounded consistently to 1 decimal place.
+    """
+    n = max(0, int(region_count))
+    scaled = 30.0 + (4.5 * n)
+    bounded = max(LOCAL_SCAN_DEADLINE_MIN_S, min(LOCAL_SCAN_DEADLINE_MAX_S, scaled))
+    return round(bounded, 1)
 
 REPORT_SCHEMA_VERSION = "aws-clarity-report/v1"
 CLI_VERSION = "1.1.7"
@@ -1260,7 +1278,7 @@ def run_local_scan(
     regions=None,
     include_s3_checks: bool = False,
     confirm_s3_request_costs: bool = False,
-    deadline_s: float = 90.0,
+    deadline_s: float | None = None,
     allow_root: bool = False,
     progress_callback=None,
 ) -> dict:
@@ -1340,7 +1358,14 @@ def run_local_scan(
             "required_permission": (
                 "ec2:DescribeRegions" if _is_authorization_denial_message(reg_reason) else None
             ),
+            "category": classify_coverage_failure(reg_reason, status="INCOMPLETE"),
         })
+
+    effective_deadline_s = (
+        compute_local_scan_deadline(len(target_regions))
+        if deadline_s is None
+        else float(deadline_s)
+    )
 
     region_preview = ", ".join(target_regions[:6]) + (
         f", +{len(target_regions) - 6} more" if len(target_regions) > 6 else ""
@@ -1394,14 +1419,15 @@ def run_local_scan(
             "opt_in_command": "aws-clarity scan --include-s3-checks --output aws-clarity-report.json",
         })
 
+    global_timed_out = False
     try:
         reg_res, reg_statuses, reg_failures = _scan_region_batch_local(
             cached,
             target_regions,
             is_real_boto_session=is_real_boto_session,
-            deadline_s=deadline_s,
+            deadline_s=effective_deadline_s,
             probe_timeout_s=4.0,
-            max_workers_cap=24,
+            max_workers_cap=LOCAL_REGIONAL_MAX_WORKERS,
         )
         for key, items in reg_res.items():
             if key in resources:
@@ -1410,7 +1436,7 @@ def run_local_scan(
         coverage_failures.extend(reg_failures)
 
         completed_globals = set()
-        remaining = max(5.0, (scan_started + deadline_s) - time.monotonic())
+        remaining = max(5.0, (scan_started + effective_deadline_s) - time.monotonic())
         try:
             for future in concurrent.futures.as_completed(global_futures.keys(), timeout=remaining):
                 completed_globals.add(future)
@@ -1432,6 +1458,7 @@ def run_local_scan(
                             "region": region,
                             "reason": reason,
                             "required_permission": req_perm,
+                            "category": classify_coverage_failure(reason, status="INCOMPLETE"),
                         })
                     else:
                         scanner_statuses.append(_scanner_status_entry(key, region, "COMPLETED", len(result)))
@@ -1456,6 +1483,7 @@ def run_local_scan(
                         "region": region,
                         "reason": reason,
                         "required_permission": req_perm,
+                        "category": classify_coverage_failure(reason, status=state),
                     })
                 except Exception as exc:
                     raw_msg = redact_credential_strings(str(exc))
@@ -1476,13 +1504,15 @@ def run_local_scan(
                         "region": region,
                         "reason": reason,
                         "required_permission": req_perm,
+                        "category": classify_coverage_failure(reason, status="FAILED"),
                     })
         except concurrent.futures.TimeoutError:
-            pass
+            global_timed_out = True
 
         for future, (key, region) in global_futures.items():
             if future in completed_globals:
                 continue
+            global_timed_out = True
             future.cancel()
             meta = SCANNER_METADATA[key]
             reason = "Collector exceeded scan time budget"
@@ -1495,9 +1525,10 @@ def run_local_scan(
                 "region": region,
                 "reason": reason,
                 "required_permission": None,
+                "category": "TIME_BUDGET_EXCEEDED",
             })
     finally:
-        global_executor.shutdown(wait=False, cancel_futures=True)
+        global_executor.shutdown(wait=not global_timed_out, cancel_futures=global_timed_out)
 
     for key in list(resources.keys()):
         resources[key] = _deduplicate_resources(resources[key])
@@ -1576,6 +1607,7 @@ def run_local_scan(
                         scanner_statuses=scanner_statuses,
                         coverage_failures=coverage_failures,
                     ),
+                    "category": classify_coverage_failure(chk_reason, status="INCOMPLETE"),
                 })
 
     ct_statuses = [s for s in scanner_statuses if s["key"] == "cloudtrail_trails"]
@@ -1717,6 +1749,7 @@ def run_local_scan(
         "resources_inspected": len(all_resources),
         "findings_detected": len(all_issues),
         "failures": coverage_failures,
+        "failure_summary": summarize_coverage_failures(coverage_failures),
         "unsupported_services": OUT_OF_SCOPE_DISCLOSURES,
         "scanner_statuses": scanner_statuses,
         "rules_catalog": get_rules_catalog(),
