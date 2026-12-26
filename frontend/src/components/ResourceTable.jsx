@@ -416,32 +416,34 @@ export default function ResourceTable({
                     onClick={() => onInspect(resource)}
                     className="border-b border-slate-800/45 last:border-b-0 hover:bg-slate-800/35 transition-colors cursor-pointer"
                   >
-                    <th scope="row" className="px-4 py-3 font-normal text-left max-w-[240px]">
+                    <th scope="row" className="px-3 xl:px-4 py-3 font-normal text-left max-w-[180px] xl:max-w-[240px]">
                       <p className="font-medium text-slate-100 truncate text-[13px]">{resource.name}</p>
                       <p className="text-[11px] font-mono text-slate-400 truncate mt-0.5">{resource.id}</p>
                     </th>
-                    <td data-label="Service" className="px-3 py-3 whitespace-nowrap">
+                    <td data-label="Service" className="px-2.5 xl:px-3 py-3 whitespace-nowrap">
                       <span className="text-xs text-slate-200 font-medium">{svc}</span>
                       <span className="text-[11px] text-slate-400 block">{typeLabel}</span>
                     </td>
-                    <td data-label="Region" className="px-3 py-3 text-xs font-mono text-slate-400 whitespace-nowrap">
+                    <td data-label="Region" className="px-2.5 xl:px-3 py-3 text-xs font-mono text-slate-400 whitespace-nowrap">
                       {resource.region || "global"}
                     </td>
-                    <td data-label="Status" className="px-3 py-3 whitespace-nowrap">
-                      <span
-                        className={`inline-block px-2 py-0.5 rounded-md text-[10px] font-semibold border ${
-                          STATUS_BADGE[status] || STATUS_BADGE.INCOMPLETE
-                        }`}
-                      >
-                        {status}
-                      </span>
-                      {status === "HEALTHY" && hasInfoObservation(resource) && (
-                        <span className="ml-1.5 inline-block px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-800 text-slate-300 border border-slate-700">
-                          INFO note
+                    <td data-label="Status" className="px-2.5 xl:px-3 py-3">
+                      <div className="flex flex-wrap items-center justify-end lg:justify-start gap-1">
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded-md text-[10px] font-semibold border whitespace-nowrap ${
+                            STATUS_BADGE[status] || STATUS_BADGE.INCOMPLETE
+                          }`}
+                        >
+                          {status}
                         </span>
-                      )}
+                        {status === "HEALTHY" && hasInfoObservation(resource) && (
+                          <span className="inline-block px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-800 text-slate-300 border border-slate-700 whitespace-nowrap">
+                            INFO note
+                          </span>
+                        )}
+                      </div>
                     </td>
-                    <td data-label="Finding" className="px-3 py-3 max-w-[280px]">
+                    <td data-label="Finding" className="px-2.5 xl:px-3 py-3 max-w-[200px] xl:max-w-[280px]">
                       {topIssue ? (
                         <span className="text-xs text-slate-300 truncate block">
                           {topIssue.title}
@@ -457,7 +459,7 @@ export default function ResourceTable({
                         <span className="text-xs text-slate-400">All checks passed</span>
                       )}
                     </td>
-                    <td data-action="true" className="px-4 py-3 text-right whitespace-nowrap">
+                    <td data-action="true" className="px-3 xl:px-4 py-3 text-right whitespace-nowrap">
                       <button
                         type="button"
                         onClick={(e) => {
