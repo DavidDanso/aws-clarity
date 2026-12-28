@@ -121,7 +121,6 @@ const trustSrc = fs.readFileSync(path.join(frontendRoot, "src", "components", "T
 const securityDoc = fs.readFileSync(path.join(repoRoot, "SECURITY.md"), "utf8");
 const gettingStartedDoc = fs.readFileSync(path.join(repoRoot, "docs", "GETTING_STARTED.md"), "utf8");
 for (const [label, content] of [
-  ["SetupScreen.jsx", setupFlat],
   ["TrustModal.jsx", trustSrc.replace(/\s+/g, " ")],
   ["README.md", readme.replace(/\s+/g, " ")],
   ["SECURITY.md", securityDoc.replace(/\s+/g, " ")],
@@ -138,6 +137,20 @@ for (const [label, content] of [
     `${label} must disclose lack of independent third-party penetration test and formal certification`
   );
 }
+assert.ok(
+  !setupFlat.includes("Security Assurance and Limitations"),
+  "SetupScreen.jsx must not display the standalone Security Assurance and Limitations homepage section"
+);
+assert.ok(
+  setupFlat.includes("Early beta. Not independently penetration-tested or certified, and no guarantee of account security."),
+  "SetupScreen.jsx footer must display the exact concise early-beta disclosure"
+);
+const headerMatch = setupSrc.match(/<header[\s\S]*?<\/header>/);
+assert.ok(headerMatch, "SetupScreen.jsx must contain a <header> element");
+assert.ok(
+  !headerMatch[0].includes("RELEASE_VERSION") && !headerMatch[0].includes(pkgVersion),
+  "SetupScreen.jsx header branding must not include unnecessary version label"
+);
 
 // 7. Customer onboarding IAM trust-hardening, ExternalId, MFA profile & ARN partition checks
 assert.ok(
@@ -283,10 +296,9 @@ for (const [label, flat] of [
   );
 }
 
-// 9d. Canonical CloudFront production website documented accurately; GitHub Pages no longer marked recommended canonical host
+// 9d. Canonical CloudFront production website documented accurately in docs; self-referencing footer link removed from SetupScreen
 const CANONICAL_URL = "https://dmydkbmdw1lzr.cloudfront.net";
 for (const [label, content] of [
-  ["SetupScreen.jsx", setupSrc],
   ["README.md", readme],
   ["docs/GETTING_STARTED.md", gettingStartedDoc],
   ["docs/COST_TRANSPARENCY.md", costDoc],
@@ -296,6 +308,10 @@ for (const [label, content] of [
     `${label} must reference the canonical CloudFront production website (${CANONICAL_URL})`
   );
 }
+assert.ok(
+  !setupSrc.includes("Production Site (CloudFront)"),
+  "SetupScreen.jsx footer must not include the self-referencing Production Site (CloudFront) link"
+);
 assert.ok(
   !costFlat.includes("GitHub Pages *(Recommended canonical host)*") &&
     costFlat.includes("Current canonical production host") &&
