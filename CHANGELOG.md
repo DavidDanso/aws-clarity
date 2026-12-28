@@ -3,7 +3,7 @@
 All notable changes to AWS Clarity are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
-## [1.1.8] — 2026-12-26
+## [1.1.8] — 2026-12-28
 
 ### Regional Scan Reliability & Failure Transparency
 - Reduced the local regional/probe worker concurrency cap from 24 to 12 and interleaved collector task submission round-robin across regions so a slow region does not monopolize worker capacity.
