@@ -1,7 +1,11 @@
 # Frontend
 node_modules/
 dist/
+
+# Local environment files
 .env
+.env.*
+!.env.example
 
 # Backend
 __pycache__/
@@ -10,12 +14,20 @@ venv/
 .venv/
 backend/lambda_package/
 
-# Terraform
-.terraform/
+# Terraform local state and generated files
+**/.terraform/
 *.tfstate
-*.tfstate.backup
-.terraform.lock.hcl
-infra/lambda_package.zip
+*.tfstate.*
+*.tfplan
+*.plan
+**/.terraform.tfstate.lock.info
+
+# Generated ZIP archives
+*.zip
+
+# Local logs
+*.log
+logs/
 
 # OS
 .DS_Store
