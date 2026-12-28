@@ -1001,7 +1001,7 @@ for (const [label, mutator] of invalidSkippedCases) {
   };
   const newVpc001ConnFailure = {
     service: "VPC",
-    label: "vpc-03f8ef3183cf868d1 (VPC-001)",
+    label: "vpc-0123456789abcdef0 (VPC-001)",
     region: "ap-southeast-6",
     reason: 'Could not verify public workloads in default VPC because RDS discovery failed in ap-southeast-6: Region ap-southeast-6: endpoint connectivity could not be established (Connect timeout on endpoint URL: "https://rds.ap-southeast-6.amazonaws.com/"; not a missing IAM permission)',
     required_permission: null,
@@ -1014,10 +1014,10 @@ for (const [label, mutator] of invalidSkippedCases) {
   assert.equal(newScenarioAGroup.regionalConnectivityFailures[0].blockedCheckCount, 1);
   assert.equal(newScenarioAGroup.nonConnectivityFailures.length, 0);
 
-  // Legacy v1.1.4 real-account report: stale generic reason + required_permission="ec2:DescribeVpcs" alongside RDS timeout
+  // Legacy v1.1.4 synthetic fixture: stale generic reason + required_permission="ec2:DescribeVpcs" alongside RDS timeout
   const legacyV114Vpc001ConnFailure = {
     service: "VPC",
-    label: "vpc-03f8ef3183cf868d1 (VPC-001)",
+    label: "vpc-0123456789abcdef0 (VPC-001)",
     region: "ap-southeast-6",
     reason: "Could not verify public workloads in default VPC because EC2 or RDS discovery failed in this region.",
     required_permission: "ec2:DescribeVpcs",

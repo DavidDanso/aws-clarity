@@ -125,7 +125,7 @@ class TestPhase4ReleaseIntegrityAndSupplyChain(unittest.TestCase):
         sha_uses_re = re.compile(r"uses:\s*([A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+)@([A-Za-z0-9_./-]+)")
         hex40_re = re.compile(r"^[0-9a-f]{40}$")
 
-        for fname in ("ci-release.yml", "pages.yml", "deploy.yml", "publish-pypi.yml"):
+        for fname in ("ci-release.yml", "macos-compatibility.yml", "deploy.yml", "publish-pypi.yml"):
             fpath = os.path.join(wf_dir, fname)
             self.assertTrue(os.path.isfile(fpath), f"Expected workflow missing: {fname}")
             with open(fpath, encoding="utf-8") as fh:
