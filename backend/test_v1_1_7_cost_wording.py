@@ -25,12 +25,34 @@ FORBIDDEN_ABSOLUTE_COST_PHRASES = (
 
 
 class TestV117CostWordingGuard(unittest.TestCase):
-    def test_version_consistency_v1_1_7(self):
+    def test_version_consistency_across_package_cli_and_frontend(self):
+        """Verify dynamic version parity across pyproject.toml, CLI_VERSION, frontend, and CHANGELOG."""
         pyproject_text = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
         match = re.search(r'^version\s*=\s*"([^"]+)"', pyproject_text, re.MULTILINE)
         self.assertIsNotNone(match, "version field missing in pyproject.toml")
-        self.assertEqual(match.group(1), "1.1.7")
-        self.assertEqual(local_engine.CLI_VERSION, "1.1.7")
+        pkg_version = match.group(1)
+        self.assertRegex(pkg_version, r"^\d+\.\d+\.\d+$", "pyproject.toml version must be SemVer X.Y.Z")
+
+        # Runtime CLI_VERSION must match pyproject.toml
+        self.assertEqual(local_engine.CLI_VERSION, pkg_version)
+
+        # SetupScreen RELEASE_VERSION must match pyproject.toml
+        setup_src = (REPO_ROOT / "frontend" / "src" / "pages" / "SetupScreen.jsx").read_text(encoding="utf-8")
+        setup_match = re.search(r'const\s+RELEASE_VERSION\s*=\s*"([^"]+)"', setup_src)
+        self.assertIsNotNone(setup_match, "RELEASE_VERSION missing in SetupScreen.jsx")
+        self.assertEqual(setup_match.group(1), pkg_version)
+
+        # Demo report scanner_version must match pyproject.toml
+        demo_src = (REPO_ROOT / "frontend" / "src" / "data" / "demoScanData.js").read_text(encoding="utf-8")
+        demo_match = re.search(r'scanner_version:\s*"([^"]+)"', demo_src)
+        self.assertIsNotNone(demo_match, "scanner_version missing in demoScanData.js")
+        self.assertEqual(demo_match.group(1), pkg_version)
+
+        # Latest CHANGELOG.md release entry must match pyproject.toml
+        changelog_src = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        changelog_match = re.search(r"^##\s+\[(\d+\.\d+\.\d+)\]", changelog_src, re.MULTILINE)
+        self.assertIsNotNone(changelog_match, "Top SemVer heading missing in CHANGELOG.md")
+        self.assertEqual(changelog_match.group(1), pkg_version)
 
     def test_cli_user_visible_source_has_no_absolute_zero_cost_claims(self):
         cli_src = (REPO_ROOT / "backend" / "aws_clarity_cli.py").read_text(encoding="utf-8")

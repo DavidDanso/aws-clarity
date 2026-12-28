@@ -97,7 +97,7 @@ def compute_local_scan_deadline(region_count: int) -> float:
     return round(bounded, 1)
 
 REPORT_SCHEMA_VERSION = "aws-clarity-report/v1"
-CLI_VERSION = "1.1.7"
+CLI_VERSION = "1.1.8"
 
 # Derived directly from `api_guard.ALLOWED_AWS_OPERATIONS` so runtime guard & IAM policy never drift.
 DEFAULT_ZERO_COST_IAM_ACTIONS = get_allowed_iam_actions(include_s3=False)
