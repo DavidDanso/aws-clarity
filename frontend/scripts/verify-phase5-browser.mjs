@@ -353,11 +353,42 @@ try {
   assert.ok(firstRel && firstRel.includes("noopener") && firstRel.includes("noreferrer"));
   assert.ok(setupText.includes("Your AWS access stays under your control"));
   assert.ok(setupText.includes("Can I use AWS Clarity with a production AWS account?"));
+  const headerText = await page.locator("header").innerText();
   assert.ok(
-    setupText.includes("Security Assurance and Limitations") &&
-      setupText.includes("independent third-party penetration test"),
-    "SetupScreen must display the Security Assurance and Limitations disclosure visibly"
+    !headerText.includes(pkgVersion),
+    `Header branding must not contain version label (${pkgVersion})`
   );
+  assert.ok(
+    !setupText.includes("Security Assurance and Limitations"),
+    "Standalone Security Assurance and Limitations section must be removed from homepage"
+  );
+  const footerText = await page.locator("footer").innerText();
+  assert.ok(
+    footerText.includes(
+      "Early beta. Not independently penetration-tested or certified, and no guarantee of account security."
+    ),
+    "Footer must display the exact concise early-beta disclosure"
+  );
+  assert.ok(
+    !footerText.includes("Production Site (CloudFront)"),
+    "Self-referencing Production Site (CloudFront) footer link must be removed"
+  );
+  assert.ok(
+    footerText.includes("GitHub Source (MIT License)") &&
+      footerText.includes("Audit Guide") &&
+      footerText.includes("Security Policy") &&
+      footerText.includes("Trust & Privacy Centre"),
+    "Footer must preserve GitHub Source, Audit Guide, Security Policy, and Trust & Privacy Centre links"
+  );
+  await page.locator('footer button:has-text("Trust & Privacy Centre")').click();
+  const trustModalText = (await page.locator('[role="dialog"]').innerText()).toLowerCase();
+  assert.ok(
+    trustModalText.includes("security assurance and limitations") &&
+      trustModalText.includes("independent third-party penetration test"),
+    "Trust & Privacy Centre modal must preserve the full Security Assurance and Limitations disclosure"
+  );
+  await page.keyboard.press("Escape");
+  assert.equal(await page.locator('[role="dialog"]').count(), 0, "Trust & Privacy Centre modal must close cleanly");
 
   // Expand Step 1 Verify the download's integrity disclosure & verify checksum commands
   await page.locator(`button:has-text("Verify the download's integrity")`).click();

@@ -201,19 +201,28 @@ class TestPyPIWorkflowAndSecurityDisclosures(unittest.TestCase):
         self.assertNotIn("python -m build", wf)
 
     def test_security_assurance_disclosure_present_across_frontend_and_docs(self):
-        targets = [
-            REPO_ROOT / "frontend" / "src" / "pages" / "SetupScreen.jsx",
+        full_disclosure_targets = [
             REPO_ROOT / "frontend" / "src" / "components" / "TrustModal.jsx",
             REPO_ROOT / "README.md",
             REPO_ROOT / "SECURITY.md",
             REPO_ROOT / "docs" / "GETTING_STARTED.md",
             REPO_ROOT / "docs" / "SUPPORTED_SERVICES_AND_RULES.md",
         ]
-        for path in targets:
+        for path in full_disclosure_targets:
             flat = " ".join(path.read_text(encoding="utf-8").split())
             self.assertIn("Security Assurance and Limitations", flat, f"Missing heading in {path.name}")
             self.assertIn("independent third-party penetration test", flat.lower(), f"Missing disclosure in {path.name}")
             self.assertIn("formal security certification", flat.lower(), f"Missing certification disclosure in {path.name}")
+
+        setup_flat = " ".join((REPO_ROOT / "frontend" / "src" / "pages" / "SetupScreen.jsx").read_text(encoding="utf-8").split())
+        self.assertNotIn("Security Assurance and Limitations", setup_flat, "Standalone homepage section should be replaced by concise footer disclosure")
+        self.assertIn(
+            "Early beta. Not independently penetration-tested or certified, and no guarantee of account security.",
+            setup_flat,
+            "SetupScreen footer must display the exact concise early-beta disclosure",
+        )
+        self.assertIn("Trust &amp; Privacy Centre", setup_flat, "SetupScreen must keep Trust & Privacy Centre access to full disclosure")
+        self.assertIn("<TrustModal", setup_flat, "SetupScreen must render TrustModal")
 
 
 if __name__ == "__main__":

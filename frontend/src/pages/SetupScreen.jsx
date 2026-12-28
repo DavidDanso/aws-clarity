@@ -28,7 +28,6 @@ const RELEASE_WHEEL_FILE = `aws_clarity-${RELEASE_VERSION}-py3-none-any.whl`;
 const RELEASE_TAG_URL = `https://github.com/DavidDanso/aws-clarity/releases/tag/v${RELEASE_VERSION}`;
 const RELEASE_WHEEL_DOWNLOAD_URL = `https://github.com/DavidDanso/aws-clarity/releases/download/v${RELEASE_VERSION}/${RELEASE_WHEEL_FILE}`;
 const RELEASE_CHECKSUMS_DOWNLOAD_URL = `https://github.com/DavidDanso/aws-clarity/releases/download/v${RELEASE_VERSION}/SHA256SUMS.txt`;
-const CANONICAL_WEBSITE_URL = "https://dmydkbmdw1lzr.cloudfront.net";
 
 const DEFAULT_SERVICES = SUPPORTED_SERVICES.filter((svc) => svc !== "S3");
 const TOTAL_RESOURCE_TYPES = SERVICE_COVERAGE_MATRIX.reduce(
@@ -586,7 +585,7 @@ export default function SetupScreen({
                   className="hidden sm:inline-block h-3.5 w-px bg-[var(--ob-rule)]"
                 />
                 <span className="hidden sm:inline ob-mono text-[11px] uppercase tracking-wider text-[var(--ob-ink-subtle)]">
-                  CLI v{RELEASE_VERSION} · Read-Only
+                  Local CLI · Read-Only
                 </span>
               </div>
             </div>
@@ -2040,92 +2039,67 @@ export default function SetupScreen({
           </div>
         </section>
 
-        {/* H. Security Assurance and Limitations */}
-        <section
-          aria-labelledby="security-assurance-heading"
-          className="py-8 sm:py-10"
-        >
-          <div className="border-l-[3px] border-[var(--ob-ink)] pl-5 space-y-2 max-w-[74ch]">
-            <h2
-              id="security-assurance-heading"
-              className="ob-display text-lg font-semibold text-[var(--ob-ink)]"
-            >
-              Security Assurance and Limitations
-            </h2>
-            <p className="text-sm sm:text-[15px] text-[var(--ob-ink-muted)] leading-relaxed">
-              AWS Clarity has undergone maintainer-led security hardening, automated testing, and
-              release verification, but it has{" "}
-              <strong className="text-[var(--ob-ink)]">not</strong> undergone an independent
-              third-party penetration test or received a formal security certification. It provides
-              visibility into supported AWS configurations and does not guarantee account security,
-              replace AWS security services, or substitute for an independent professional security
-              assessment.
-            </p>
-          </div>
-        </section>
       </main>
 
       {/* Architectural Field-Manual Footer */}
       <footer className="ob-rule-top mt-6">
-        <div className="clarity-shell py-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-sm text-[var(--ob-ink-muted)]">
-          <div className="flex items-center gap-3 flex-wrap justify-center">
-            <span>
-              Built by{" "}
+        <div className="clarity-shell py-6 space-y-3">
+          <div className="flex flex-col lg:flex-row items-center justify-between gap-4 text-sm text-[var(--ob-ink-muted)]">
+            <div className="flex items-center gap-3 flex-wrap justify-center">
+              <span>
+                Built by{" "}
+                <a
+                  href="https://www.linkedin.com/in/david-danso/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[var(--ob-ink)] hover:text-[var(--ob-secondary)] underline underline-offset-4 font-medium"
+                >
+                  David Danso
+                </a>
+              </span>
+              <span aria-hidden="true">·</span>
               <a
-                href="https://www.linkedin.com/in/david-danso/"
+                href="https://github.com/DavidDanso/aws-clarity"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-[var(--ob-ink)] hover:text-[var(--ob-secondary)] underline underline-offset-4 font-medium"
               >
-                David Danso
+                GitHub Source (MIT License)
               </a>
-            </span>
-            <span aria-hidden="true">·</span>
-            <a
-              href={CANONICAL_WEBSITE_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-[var(--ob-ink)] hover:text-[var(--ob-secondary)] underline underline-offset-4 font-medium"
-            >
-              Production Site (CloudFront)
-            </a>
-            <span aria-hidden="true">·</span>
-            <a
-              href="https://github.com/DavidDanso/aws-clarity"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-[var(--ob-ink)] hover:text-[var(--ob-secondary)] underline underline-offset-4 font-medium"
-            >
-              GitHub Source (MIT License)
-            </a>
+            </div>
+
+            <div className="flex items-center gap-5 flex-wrap justify-center">
+              <a
+                href="https://github.com/DavidDanso/aws-clarity/blob/main/docs/AUDIT.md"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:text-[var(--ob-ink)] underline underline-offset-4"
+              >
+                Audit Guide
+              </a>
+              <a
+                href="https://github.com/DavidDanso/aws-clarity/blob/main/SECURITY.md"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:text-[var(--ob-ink)] underline underline-offset-4"
+              >
+                Security Policy
+              </a>
+              <button
+                type="button"
+                onClick={() => setTrustModalOpen(true)}
+                className="ob-link-action text-sm"
+              >
+                Trust &amp; Privacy Centre
+              </button>
+              <FeedbackMenu variant="setup" />
+            </div>
           </div>
 
-          <div className="flex items-center gap-5 flex-wrap justify-center">
-            <a
-              href="https://github.com/DavidDanso/aws-clarity/blob/main/docs/AUDIT.md"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hover:text-[var(--ob-ink)] underline underline-offset-4"
-            >
-              Audit Guide
-            </a>
-            <a
-              href="https://github.com/DavidDanso/aws-clarity/blob/main/SECURITY.md"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hover:text-[var(--ob-ink)] underline underline-offset-4"
-            >
-              Security
-            </a>
-            <button
-              type="button"
-              onClick={() => setTrustModalOpen(true)}
-              className="ob-link-action text-sm"
-            >
-              Trust &amp; Privacy Centre
-            </button>
-            <FeedbackMenu variant="setup" />
-          </div>
+          <p className="text-xs text-[var(--ob-ink-subtle)] text-center lg:text-left leading-relaxed">
+            Early beta. Not independently penetration-tested or certified, and no guarantee of
+            account security.
+          </p>
         </div>
       </footer>
 
